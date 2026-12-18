@@ -21,13 +21,16 @@ jobs:
     timeout-minutes: 8
     steps:
       - uses: actions/checkout@v7
-      - name: Package IPA
+      - name: Compile Swift Binary
         run: |
           set -euo pipefail
           mkdir -p Payload/YouTubeFastPC.app dist
           SRC=""
-          if [ -f ios/ViewController.swift ]; then SRC="ios/ViewController.swift"; fi
-          if [ -z "$SRC" ] && [ -f ViewController.swift ]; then SRC="ViewController.swift"; fi
+          if [ -f ios/ViewController.swift ]; then
+            SRC="ios/ViewController.swift"
+          elif [ -f ViewController.swift ]; then
+            SRC="ViewController.swift"
+          fi
           if [ -n "$SRC" ]; then
             SDK=$(xcrun --sdk iphoneos --show-sdk-path 2>/dev/null || true)
             if [ -n "$SDK" ]; then
@@ -36,8 +39,11 @@ jobs:
               swiftc -Onone -parse-as-library "$SRC" -o Payload/YouTubeFastPC.app/YouTubeFastPC || true
             fi
           fi
-
-          cat <<'EOF' > Payload/YouTubeFastPC.app/Info.plist
+      - name: Write Info.plist & Package IPA
+        shell: bash
+        run: |
+          set -euo pipefail
+          cat <<'PLIST' > Payload/YouTubeFastPC.app/Info.plist
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
@@ -65,8 +71,7 @@ jobs:
   </array>
 </dict>
 </plist>
-EOF
-
+PLIST
           zip -qr dist/YouTubeFastPC-Plus-v10.3.0.ipa Payload
           ls -lh dist/
       - uses: actions/upload-artifact@v7
@@ -89,10 +94,10 @@ EOF
         run: |
           set -euo pipefail
           TAG="${TAG:-v10.3.0-plus}"
-          FILES=$(find artifacts -type f \( -name "*.ipa" -o -name "*.apk" \) || true)
+          FILES=$(find artifacts -type f -name "*.ipa" || true)
           if [ -z "$FILES" ]; then
-            echo "No release assets found."
+            echo "No IPA artifact found."
             exit 1
           fi
-          gh release view "$TAG" >/dev/null 2>&1 || gh release create "$TAG" --title "YouTube Fast PC Plus $TAG" --notes "v10.3.0-plus (iOS 13+ & iPad)" --latest
+          gh release view "$TAG" >/dev/null 2>&1 || gh release create "$TAG" --title "YouTube Fast PC Plus $TAG" --notes "v10.3.0-plus (iOS 13+ & iPad, Android paused)" --latest
           gh release upload "$TAG" $FILES --clobber
