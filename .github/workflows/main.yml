@@ -18,31 +18,82 @@ permissions:
 jobs:
   build-android-apk:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-java@v6
         with:
           distribution: temurin
           java-version: "17"
-      - name: Build Android APK
-        id: build_apk
+      - uses: android-actions/setup-android@v3
+      - name: Build Android APK (Scaffold if Gradle missing)
         run: |
           mkdir -p dist
           if [ -f gradlew ]; then
             chmod +x gradlew
             ./gradlew assembleDebug --no-daemon
-            find . -path "*/outputs/apk/debug/*.apk" -exec cp {} dist/YouTubeFastPC-Plus-v10.3.0.apk \;
+            APK_PATH=$(find . -path "*/outputs/apk/debug/*.apk" | head -n 1)
+            [ -n "$APK_PATH" ] && cp "$APK_PATH" dist/YouTubeFastPC-Plus-v10.3.0.apk
           else
-            echo "No gradlew found — skipping APK build."
+            rm -rf android-build
+            mkdir -p android-build/app/src/main/java/com/amrbarzani/youtubefastpc android-build/app/src/main/res/values
+            cat <<'EOF' > android-build/settings.gradle
+            rootProject.name = 'YouTubeFastPCPlus'
+            include ':app'
+            EOF
+            cat <<'EOF' > android-build/build.gradle
+            buildscript {
+              repositories { google(); mavenCentral() }
+              dependencies { classpath 'com.android.tools.build:gradle:8.5.2'; classpath 'org.jetbrains.kotlin:kotlin-gradle-plugin:1.9.24' }
+            }
+            allprojects { repositories { google(); mavenCentral() } }
+            EOF
+            cat <<'EOF' > android-build/app/build.gradle
+            plugins { id 'com.android.application'; id 'org.jetbrains.kotlin.android' }
+            android {
+              namespace 'com.amrbarzani.youtubefastpc'
+              compileSdk 34
+              defaultConfig {
+                applicationId 'com.amrbarzani.youtubefastpc.plus'
+                minSdk 21
+                targetSdk 34
+                versionCode 103
+                versionName '10.3.0-plus'
+              }
+              compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 }
+              kotlinOptions { jvmTarget = '17' }
+            }
+            dependencies { implementation 'androidx.appcompat:appcompat:1.7.0' }
+            EOF
+            cat <<'EOF' > android-build/app/src/main/res/values/strings.xml
+            <resources><string name="app_name">YouTubeFastPC Plus</string></resources>
+            EOF
+            cat <<'EOF' > android-build/app/src/main/AndroidManifest.xml
+            <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+              <uses-permission android:name="android.permission.INTERNET"/>
+              <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE"/>
+              <application android:label="@string/app_name" android:usesCleartextTraffic="true" android:theme="@style/Theme.AppCompat.NoActionBar">
+                <activity android:name=".MainActivity" android:exported="true" android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize">
+                  <intent-filter>
+                    <action android:name="android.intent.action.MAIN"/>
+                    <category android:name="android.intent.category.LAUNCHER"/>
+                  </intent-filter>
+                </activity>
+              </application>
+            </manifest>
+            EOF
+            if [ -f app/src/main/java/com/amrbarzani/youtubefastpc/MainActivity.kt ]; then
+              cp app/src/main/java/com/amrbarzani/youtubefastpc/MainActivity.kt android-build/app/src/main/java/com/amrbarzani/youtubefastpc/MainActivity.kt
+            elif [ -f MainActivity.kt ]; then
+              cp MainActivity.kt android-build/app/src/main/java/com/amrbarzani/youtubefastpc/MainActivity.kt
+            fi
+            cd android-build
+            gradle assembleDebug --no-daemon
+            APK_PATH=$(find app/build/outputs/apk/debug -name "*.apk" | head -n 1)
+            [ -n "$APK_PATH" ] && cp "$APK_PATH" ../dist/YouTubeFastPC-Plus-v10.3.0.apk
           fi
-          if [ -f dist/YouTubeFastPC-Plus-v10.3.0.apk ]; then
-            echo "exists=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "exists=false" >> "$GITHUB_OUTPUT"
-          fi
+          ls -lh dist/
       - uses: actions/upload-artifact@v7
-        if: steps.build_apk.outputs.exists == 'true'
         with:
           path: dist/YouTubeFastPC-Plus-v10.3.0.apk
           archive: false
@@ -50,16 +101,22 @@ jobs:
 
   build-ios-ipa:
     runs-on: macos-26-intel
-    timeout-minutes: 6
+    timeout-minutes: 8
     steps:
       - uses: actions/checkout@v7
-      - name: Package iOS IPA (Unzipped Asset)
+      - name: Compile Swift Binary & Package IPA
         run: |
           mkdir -p Payload/YouTubeFastPC.app dist
-          if [ -f ios/ViewController.swift ]; then
-            swiftc -Onone -parse-as-library ios/ViewController.swift -o Payload/YouTubeFastPC.app/YouTubeFastPC || true
-          elif [ -f ViewController.swift ]; then
-            swiftc -Onone -parse-as-library ViewController.swift -o Payload/YouTubeFastPC.app/YouTubeFastPC || true
+          SRC=""
+          [ -f ios/ViewController.swift ] && SRC="ios/ViewController.swift"
+          [ -z "$SRC" ] && [ -f ViewController.swift ] && SRC="ViewController.swift"
+          if [ -n "$SRC" ]; then
+            SDK=$(xcrun --sdk iphoneos --show-sdk-path 2>/dev/null || true)
+            if [ -n "$SDK" ]; then
+              swiftc -Onone -target arm64-apple-ios13.0 -sdk "$SDK" -parse-as-library "$SRC" -o Payload/YouTubeFastPC.app/YouTubeFastPC || true
+            else
+              swiftc -Onone -parse-as-library "$SRC" -o Payload/YouTubeFastPC.app/YouTubeFastPC || true
+            fi
           fi
           cat <<'EOF' > Payload/YouTubeFastPC.app/Info.plist
           <?xml version="1.0" encoding="UTF-8"?>
@@ -68,6 +125,8 @@ jobs:
           <dict>
             <key>CFBundleIdentifier</key>
             <string>com.amrbarzani.youtubefastpc.plus</string>
+            <key>CFBundleExecutable</key>
+            <string>YouTubeFastPC</string>
             <key>CFBundleName</key>
             <string>YouTubeFastPC Plus</string>
             <key>CFBundleShortVersionString</key>
@@ -77,18 +136,14 @@ jobs:
             <key>MinimumOSVersion</key>
             <string>13.0</string>
             <key>UIDeviceFamily</key>
-            <array>
-              <integer>1</integer>
-              <integer>2</integer>
-            </array>
+            <array><integer>1</integer><integer>2</integer></array>
             <key>UIBackgroundModes</key>
-            <array>
-              <string>audio</string>
-            </array>
+            <array><string>audio</string></array>
           </dict>
           </plist>
           EOF
           zip -qr dist/YouTubeFastPC-Plus-v10.3.0.ipa Payload
+          ls -lh dist/
       - uses: actions/upload-artifact@v7
         with:
           path: dist/YouTubeFastPC-Plus-v10.3.0.ipa
@@ -110,17 +165,9 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ inputs.version || 'v10.3.0-plus' }}
         run: |
-          echo "Downloaded files:"
-          find artifacts -type f
+          find artifacts -type f -exec ls -lh {} +
           ASSETS=$(find artifacts -type f \( -name "*.apk" -o -name "*.ipa" \))
-          if [ -z "$ASSETS" ]; then
-            echo "ERROR: No .apk or .ipa files found to release."
-            exit 1
-          fi
+          test -n "$ASSETS"
           gh release view "$TAG" >/dev/null 2>&1 || \
-            gh release create "$TAG" \
-              --target "${{ github.sha }}" \
-              --title "YouTube Fast PC Plus $TAG" \
-              --notes "v10.3.0-plus: Direct unzipped .ipa and .apk assets, responsive mod menu, iOS 13+/iPad support, Ad Bypass ON." \
-              --latest
+            gh release create "$TAG" --target "${{ github.sha }}" --title "YouTube Fast PC Plus $TAG" --notes "v10.3.0-plus: Android APK + iOS IPA (iOS 13+/iPad), Ad Bypass ON." --latest
           gh release upload "$TAG" $ASSETS --clobber
