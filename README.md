@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="banner.png" alt="YouTube Fast PC Banner" width="100%" />
+<img src="banner.svg" alt="YouTube Fast PC Banner" width="100%" />
 
 # YouTube Fast PC
 
@@ -11,7 +11,7 @@
 ![video quality](https://img.shields.io/badge/video%20quality-4K%20%2F%201080p60-007ec6)
 ![adblock](https://img.shields.io/badge/adblock-Strict%20%2B%20Fast--Skip-red)
 ![license](https://img.shields.io/badge/license-GPL--3.0-lightgrey)
-[![issues](https://img.shields.io/badge/issues-report%20a%20problem-red)](https://github.com/amrbrzani/amr/issues)
+[![issues](https://img.shields.io/badge/issues-report%20a%20problem-red)](https://github.com/amrbarzani23-sketch/YouTube-Fast-PC/issues)
 
 </div>
 
@@ -27,11 +27,10 @@ A fast, custom **YouTube Fast PC (`v10.0.1`)** wrapper for **iOS (`.ipa`)** and 
 - **Quick Seek & Speed Controls:** One-tap **`-10s` / `+10s`** seek buttons and playback speed presets (**`1x`**, **`1.5x`**, **`2x`**, **`2.5x`**).
 - **Clean & Focus Toggles:** Switches for **Slow Device / Potato Mode**, **Clean Video** (hides watermarks & annotations), **Focus Mode** (hides sidebar), **Hide Shorts**, **Hide Comments**, **Hide End-Screen Cards**, and **Hide Live Chat**.
 - **Player Extras:** **Loop Current Video**, **Mute Audio**, **Theater Mode**, **Picture-in-Picture (iOS)**, pull-to-refresh, and instant **PC / Mobile** user-agent switching.
-- **Clean Wide Banner:** `1200×400` dark-void `banner.png` with zero legacy console IDs or labels.
 
 ## 📥 Downloads
 
-Grab the latest build from **[Releases](https://github.com/amrbrzani/amr/releases)** or from a completed **Actions** run's **Artifacts** panel:
+Grab the latest build from **[Releases](https://github.com/amrbarzani23-sketch/YouTube-Fast-PC/releases)** or from a completed **Actions** run's **Artifacts** panel:
 
 | Platform | File | Notes |
 | :--- | :--- | :--- |
@@ -51,9 +50,8 @@ Grab the latest build from **[Releases](https://github.com/amrbrzani/amr/release
 ## ⚙️ Automated Builds
 
 Builds run via **`.github/workflows/main.yaml`** on pushes to `main` or manual dispatch:
-- `build-ios-ipa` — fast `-Onone` Swift compile & `.ipa` packaging (with timeout guard)
+- `build-ios-ipa` — fast `-Onone` Swift compile & `.ipa` packaging
 - `build-android-apk` — Gradle debug `.apk` build with full mod-menu parity
-- `generate-banner` — generates the `1200×400` `banner.png` asset
 - `release` — publishes succeeded artifacts to a tagged GitHub Release
 
 ## 📄 License
