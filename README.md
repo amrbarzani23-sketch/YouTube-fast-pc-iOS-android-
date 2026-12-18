@@ -1,58 +1,50 @@
 <div align="center">
 
-<img src="banner.svg" alt="YouTube Fast PC Banner" width="100%" />
+<img src="banner.svg" alt="YouTube Fast PC Plus Banner" width="100%" />
 
-# YouTube Fast PC
+# YouTube Fast PC Plus
 
-*Cross-platform YouTube PC client for iOS & Android — Bigger PC Mode, Auto-4K Lock, Strict Ad-Block & Live Network Monitor.*
+*Cross-platform YouTube PC wrapper for Android & iOS — Ad Bypass ON by Default, Responsive Mod Menu, Auto-4K Lock & Legacy Device Support.*
 
-![release](https://img.shields.io/badge/release-v10.0.1-brightgreen)
-![platforms](https://img.shields.io/badge/platforms-iOS%20%7C%20Android-blue)
-![video quality](https://img.shields.io/badge/video%20quality-4K%20%2F%201080p60-007ec6)
-![adblock](https://img.shields.io/badge/adblock-Strict%20%2B%20Fast--Skip-red)
+![release](https://img.shields.io/badge/release-v10.3.0--plus-brightgreen)
+![platforms](https://img.shields.io/badge/platforms-Android%20%7C%20iOS%20%26%20iPad-blue)
+![ad bypass](https://img.shields.io/badge/ad%20bypass-ON%20by%20Default-red)
+![quality](https://img.shields.io/badge/quality-4K%20%2F%201080p60-007ec6)
 ![license](https://img.shields.io/badge/license-GPL--3.0-lightgrey)
-[![issues](https://img.shields.io/badge/issues-report%20a%20problem-red)](https://github.com/amrbarzani23-sketch/YouTube-Fast-PC/issues)
+[![issues](https://img.shields.io/badge/issues-report%20a%20problem-red)](https://github.com/amrbarzani23-sketch/YouTube-fast-pc-iOS-and-Android/issues)
 
 </div>
 
 ---
 
-A fast, custom **YouTube Fast PC (`v10.0.1`)** wrapper for **iOS (`.ipa`)** and **Android (`.apk`)** built with parallel GitHub Actions workflows, full mod-menu parity, and a dark-void neon-red UI.
+**YouTube Fast PC Plus (`v10.3.0-plus`)** is a lightweight desktop-mode YouTube client setup using **Kotlin (`MainActivity.kt`)** for Android and **Swift (`ViewController.swift`)** for iOS/iPadOS, automated through GitHub Actions.
 
-## ✨ What's New in v10.0.1
+## ✨ What's New in v10.3.0-plus
 
-- **Bigger PC Mode (iOS & Android):** Desktop viewport scaling (`width=880`, `initial-scale=0.75`) plus CSS zoom (`1.15x`) so buttons, text, and thumbnails stay readable on mobile screens.
-- **Full Android Mod Menu Parity:** Matches the iOS control panel with **Auto-4K Lock ON by default**, **Strict Ad-Block + Fast-Skip**, a **live Ads Blocked counter**, and a **live Network Status badge** (`WIFI ON`, `CELLULAR`, `OFFLINE`).
-- **Auto Quality Lock:** Forces playback quality toward **4K (`hd2160`)**, **1080p**, **720p**, **480p**, or **360p** with persistent storage sync.
-- **Quick Seek & Speed Controls:** One-tap **`-10s` / `+10s`** seek buttons and playback speed presets (**`1x`**, **`1.5x`**, **`2x`**, **`2.5x`**).
-- **Clean & Focus Toggles:** Switches for **Slow Device / Potato Mode**, **Clean Video** (hides watermarks & annotations), **Focus Mode** (hides sidebar), **Hide Shorts**, **Hide Comments**, **Hide End-Screen Cards**, and **Hide Live Chat**.
-- **Player Extras:** **Loop Current Video**, **Mute Audio**, **Theater Mode**, **Picture-in-Picture (iOS)**, pull-to-refresh, and instant **PC / Mobile** user-agent switching.
+* **Fixed Responsive Mod Menu:** Replaced oversized fixed pixel boxes with screen-scaled sizing so the `PLUS` drawer fits small phones, larger Androids, and iPads cleanly.
+* **Ad Bypass ON by Default:** Blocks common ad/tracking endpoints on Android and skips/fast-forwards active player ads and overlays on both platforms.
+* **Older Device & iPad Support:** Added legacy Android API fallbacks (`WebView` + connectivity checks) and `iOS 13.0+` / iPad (`UIDeviceFamily` 1 & 2) metadata support.
+* **Plus Playback Controls:** Auto-4K (`hd2160`) lock, Background Audio keep-alive, Potato/Old-Device boost, Hide Shorts, Hide Comments, Focus Mode, PC Desktop (`880px`) toggle, `-10s`/`+10s` seek, Loop, Mute, and `1x`–`2.5x` speed presets.
+* **Live Status Readouts:** Network indicator (`WIFI ON`, `CELLULAR`, `OFFLINE`) and blocked-ad counter.
 
-## 📥 Downloads
+## 📥 How to Download & Install
 
-Grab the latest build from **[Releases](https://github.com/amrbarzani23-sketch/YouTube-Fast-PC/releases)** or from a completed **Actions** run's **Artifacts** panel:
+1. Open the **[Releases](https://github.com/amrbarzani23-sketch/YouTube-fast-pc-iOS-and-Android/releases)** page (or go to **Actions** → latest run → **Artifacts** if a release hasn't been published yet).
+2. Download the file for your device:
 
-| Platform | File | Notes |
+| Platform | File | Install Steps |
 | :--- | :--- | :--- |
-| **iOS** | `YouTubeFastPC.ipa` | Unsigned arm64 build — sideload with ESign, AltStore, or Sideloadly |
-| **Android** | `YouTubeFastPC.apk` | Debug APK — allow unknown sources to install |
+| **Android** | `YouTubeFastPC-Plus-v10.3.0.apk` | Open the APK, allow **Install unknown apps** for your browser/files app if prompted, and install. |
+| **iOS / iPadOS** | `YouTubeFastPC-Plus-v10.3.0.ipa` | Unsigned build — sideload using a signing tool (such as ESign, AltStore, or Sideloadly) and trust the developer profile in Settings. |
+  
+* `build-android-apk` — Compiles `MainActivity.kt` with Gradle into a debug APK.
+* `build-ios-ipa` — Packages the iOS wrapper/IPA artifact.
+* `release` — Uploads built files to the `v10.3.0-plus` GitHub Release.
 
-## 🎛️ Mod Menu Reference
+## ⚠️ Notes & Safety
 
-| Control | Behavior |
-| :--- | :--- |
-| **Quality Lock** | `4K` (`hd2160`) default, with `1080`, `720`, `480`, and `360` fallbacks |
-| **Seek & Speed** | `-10s`, `+10s`, and `1x` / `1.5x` / `2x` / `2.5x` |
-| **Ad-Block** | Blocks ad/tracking endpoints & fast-skips skippable/interrupting ads |
-| **Visibility Toggles** | Shorts, Comments, End-Screen Cards, Live Chat, Sidebar (Focus Mode) |
-| **Performance** | Slow Device / Potato Mode & Low-WiFi cache-first loading |
-
-## ⚙️ Automated Builds
-
-Builds run via **`.github/workflows/main.yaml`** on pushes to `main` or manual dispatch:
-- `build-ios-ipa` — fast `-Onone` Swift compile & `.ipa` packaging
-- `build-android-apk` — Gradle debug `.apk` build with full mod-menu parity
-- `release` — publishes succeeded artifacts to a tagged GitHub Release
+* **Account safety:** Keep automated workflow runs occasional (batch edits before triggering) so new accounts aren't flagged by anti-abuse filters.
+* **Transparency:** Client wrappers and ad-skipping scripts can break when YouTube updates its web player or UI.
 
 ## 📄 License
 
