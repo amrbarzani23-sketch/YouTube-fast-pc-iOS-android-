@@ -40,38 +40,9 @@ jobs:
             fi
           fi
       - name: Write Info.plist & Package IPA
-        shell: bash
         run: |
           set -euo pipefail
-          cat <<'PLIST' > Payload/YouTubeFastPC.app/Info.plist
-<?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<plist version="1.0">
-<dict>
-  <key>CFBundleIdentifier</key>
-  <string>com.amrbarzani.youtubefastpc.plus</string>
-  <key>CFBundleExecutable</key>
-  <string>YouTubeFastPC</string>
-  <key>CFBundleName</key>
-  <string>YouTubeFastPC Plus</string>
-  <key>CFBundleShortVersionString</key>
-  <string>10.3.0</string>
-  <key>CFBundleVersion</key>
-  <string>103</string>
-  <key>MinimumOSVersion</key>
-  <string>13.0</string>
-  <key>UIDeviceFamily</key>
-  <array>
-    <integer>1</integer>
-    <integer>2</integer>
-  </array>
-  <key>UIBackgroundModes</key>
-  <array>
-    <string>audio</string>
-  </array>
-</dict>
-</plist>
-PLIST
+          python3 -c 'import plistlib; data={"CFBundleIdentifier":"com.amrbarzani.youtubefastpc.plus","CFBundleExecutable":"YouTubeFastPC","CFBundleName":"YouTubeFastPC Plus","CFBundleShortVersionString":"10.3.0","CFBundleVersion":"103","MinimumOSVersion":"13.0","UIDeviceFamily":[1,2],"UIBackgroundModes":["audio"]}; open("Payload/YouTubeFastPC.app/Info.plist","wb").write(plistlib.dumps(data))'
           zip -qr dist/YouTubeFastPC-Plus-v10.3.0.ipa Payload
           ls -lh dist/
       - uses: actions/upload-artifact@v7
