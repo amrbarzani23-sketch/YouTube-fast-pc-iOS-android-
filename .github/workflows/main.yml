@@ -32,21 +32,7 @@ jobs:
 
           export ANDROID_HOME="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
           export ANDROID_SDK_ROOT="$ANDROID_HOME"
-          mkdir -p "$ANDROID_HOME/cmdline-tools"
-
-          if [ ! -d "$ANDROID_HOME/cmdline-tools/latest" ] && [ ! -d "$ANDROID_HOME/platforms" ]; then
-            curl -fsSL https://dl.google.com/android/repository/commandlinetools-linux-11076708_latest.zip -o /tmp/cmdtools.zip
-            unzip -qo /tmp/cmdtools.zip -d "$ANDROID_HOME/cmdline-tools"
-            if [ -d "$ANDROID_HOME/cmdline-tools/cmdline-tools" ]; then
-              mv "$ANDROID_HOME/cmdline-tools/cmdline-tools" "$ANDROID_HOME/cmdline-tools/latest"
-            fi
-          fi
-
           export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/platform-tools:$PATH"
-          if command -v sdkmanager >/dev/null 2>&1; then
-            (yes || true) | sdkmanager --licenses >/dev/null 2>&1 || true
-            sdkmanager --sdk_root="$ANDROID_HOME" "platforms;android-34" "build-tools;34.0.0" "platform-tools" >/dev/null || true
-          fi
 
           if [ -f gradlew ]; then
             chmod +x gradlew
@@ -59,12 +45,9 @@ jobs:
             rm -rf android-build
             mkdir -p android-build/app/src/main/java/com/amrbarzani/youtubefastpc android-build/app/src/main/res/values
 
-cat <<'EOF' > android-build/settings.gradle
-rootProject.name = 'YouTubeFastPCPlus'
-include ':app'
-EOF
+            printf "rootProject.name = 'YouTubeFastPCPlus'\ninclude ':app'\n" > android-build/settings.gradle
 
-cat <<'EOF' > android-build/build.gradle
+            cat <<'EOF' > android-build/build.gradle
 buildscript {
   repositories { google(); mavenCentral() }
   dependencies {
@@ -75,7 +58,7 @@ buildscript {
 allprojects { repositories { google(); mavenCentral() } }
 EOF
 
-cat <<'EOF' > android-build/app/build.gradle
+            cat <<'EOF' > android-build/app/build.gradle
 plugins {
   id 'com.android.application'
   id 'org.jetbrains.kotlin.android'
@@ -101,11 +84,9 @@ dependencies {
 }
 EOF
 
-cat <<'EOF' > android-build/app/src/main/res/values/strings.xml
-<resources><string name="app_name">YouTubeFastPC Plus</string></resources>
-EOF
+            printf "<resources><string name=\"app_name\">YouTubeFastPC Plus</string></resources>\n" > android-build/app/src/main/res/values/strings.xml
 
-cat <<'EOF' > android-build/app/src/main/AndroidManifest.xml
+            cat <<'EOF' > android-build/app/src/main/AndroidManifest.xml
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
   <uses-permission android:name="android.permission.INTERNET"/>
   <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE"/>
@@ -157,13 +138,13 @@ EOF
     timeout-minutes: 8
     steps:
       - uses: actions/checkout@v7
-      - name: Compile Swift Binary & Package IPA
+      - name: Package iOS IPA
         run: |
           set -euo pipefail
           mkdir -p Payload/YouTubeFastPC.app dist
           SRC=""
-          [ -f ios/ViewController.swift ] && SRC="ios/ViewController.swift"
-          [ -z "$SRC" ] && [ -f ViewController.swift ] && SRC="ViewController.swift"
+          if [ -f ios/ViewController.swift ]; then SRC="ios/ViewController.swift"; fi
+          if [ -z "$SRC" ] && [ -f ViewController.swift ]; then SRC="ViewController.swift"; fi
           if [ -n "$SRC" ]; then
             SDK=$(xcrun --sdk iphoneos --show-sdk-path 2>/dev/null || true)
             if [ -n "$SDK" ]; then
@@ -173,7 +154,7 @@ EOF
             fi
           fi
 
-cat <<'EOF' > Payload/YouTubeFastPC.app/Info.plist
+          cat <<'EOF' > Payload/YouTubeFastPC.app/Info.plist
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
@@ -207,7 +188,9 @@ EOF
           if-no-files-found: ignore
 
   release:
-    needs: [build-android-apk, build-ios-ipa]
+    needs:
+      - build-android-apk
+      - build-ios-ipa
     if: always()
     runs-on: ubuntu-latest
     steps:
@@ -216,18 +199,17 @@ EOF
         with:
           path: artifacts
           merge-multiple: true
-      - name: Publish v10.3.0-plus Release
+      - name: Publish Release
         env:
           GH_TOKEN: ${{ github.token }}
-          TAG: ${{ inputs.version || 'v10.3.0-plus' }}
+          TAG: ${{ inputs.version }}
         run: |
           set -euo pipefail
-          find artifacts -type f -exec ls -lh {} + || true
+          TAG="${TAG:-v10.3.0-plus}"
           ASSETS=$(find artifacts -type f \( -name "*.apk" -o -name "*.ipa" \) || true)
           if [ -z "$ASSETS" ]; then
             echo "No APK or IPA artifacts produced."
             exit 0
           fi
-          gh release view "$TAG" >/dev/null 2>&1 || \
-            gh release create "$TAG" --target "${{ github.sha }}" --title "YouTube Fast PC Plus $TAG" --notes "v10.3.0-plus: Android APK + iOS IPA (iOS 13+/iPad), Ad Bypass ON." --latest
+          gh release view "$TAG" >/dev/null 2>&1 || gh release create "$TAG" --target "${{ github.sha }}" --title "YouTube Fast PC Plus $TAG" --notes "v10.3.0-plus release" --latest
           gh release upload "$TAG" $ASSETS --clobber
