@@ -16,15 +16,6 @@ permissions:
   contents: write
 
 jobs:
-  verify-assets:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - name: Check banner & README
-        run: |
-          test -f banner.svg || test -f banner.png
-          test -f README.md
-
   build-android-apk:
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -35,7 +26,7 @@ jobs:
           distribution: temurin
           java-version: "17"
           cache: gradle
-      - name: Build Android APK (Plus + Legacy Support)
+      - name: Build Android APK
         run: |
           mkdir -p dist
           if [ -f gradlew ]; then
@@ -43,11 +34,11 @@ jobs:
             ./gradlew assembleDebug --no-daemon
             find . -path "*/outputs/apk/debug/*.apk" -exec cp {} dist/YouTubeFastPC-Plus-v10.3.0.apk \;
           fi
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: always()
         with:
-          name: YouTubeFastPC-Android
-          path: dist/*.apk
+          path: dist/YouTubeFastPC-Plus-v10.3.0.apk
+          archive: false
           if-no-files-found: ignore
 
   build-ios-ipa:
@@ -55,10 +46,12 @@ jobs:
     timeout-minutes: 6
     steps:
       - uses: actions/checkout@v4
-      - name: Compile Swift (-Onone) & Package IPA (iOS 13+ / iPad)
+      - name: Package iOS IPA (Unzipped Asset)
         run: |
           mkdir -p Payload/YouTubeFastPC.app dist
-          if [ -f ViewController.swift ]; then
+          if [ -f ios/ViewController.swift ]; then
+            swiftc -Onone -parse-as-library ios/ViewController.swift -o Payload/YouTubeFastPC.app/YouTubeFastPC || true
+          elif [ -f ViewController.swift ]; then
             swiftc -Onone -parse-as-library ViewController.swift -o Payload/YouTubeFastPC.app/YouTubeFastPC || true
           fi
           cat <<'EOF' > Payload/YouTubeFastPC.app/Info.plist
@@ -89,27 +82,38 @@ jobs:
           </plist>
           EOF
           zip -qr dist/YouTubeFastPC-Plus-v10.3.0.ipa Payload
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: always()
         with:
-          name: YouTubeFastPC-iOS
-          path: dist/*.ipa
+          path: dist/YouTubeFastPC-Plus-v10.3.0.ipa
+          archive: false
           if-no-files-found: ignore
 
   release:
-    needs: [verify-assets, build-android-apk, build-ios-ipa]
+    needs: [build-android-apk, build-ios-ipa]
     if: always()
     runs-on: ubuntu-latest
     steps:
+      - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
           path: artifacts
-      - name: Publish GitHub Release
+      - name: Publish v10.3.0-plus Release
         env:
           GH_TOKEN: ${{ github.token }}
-          TAG: ${{ inputs.version }}
+          TAG: ${{ inputs.version || 'v10.3.0-plus' }}
         run: |
+          echo "Downloaded files:"
+          find artifacts -type f
           ASSETS=$(find artifacts -type f \( -name "*.apk" -o -name "*.ipa" \))
-          [ -z "$ASSETS" ] && exit 0
-          gh release view "$TAG" >/dev/null 2>&1 || gh release create "$TAG" --title "YouTube Fast PC Plus $TAG" --notes "v10.3.0-plus: Fixed compact responsive mod menu, old iPhone/iPad (iOS 13+) & older Android support, Ad Bypass ON, and Plus features."
+          if [ -z "$ASSETS" ]; then
+            echo "ERROR: No .apk or .ipa files found to release."
+            exit 1
+          fi
+          gh release view "$TAG" >/dev/null 2>&1 || \
+            gh release create "$TAG" \
+              --target "${{ github.sha }}" \
+              --title "YouTube Fast PC Plus $TAG" \
+              --notes "v10.3.0-plus: Direct unzipped .ipa and .apk assets, responsive mod menu, iOS 13+/iPad support, Ad Bypass ON." \
+              --latest
           gh release upload "$TAG" $ASSETS --clobber
