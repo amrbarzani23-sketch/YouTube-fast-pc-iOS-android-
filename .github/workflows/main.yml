@@ -20,22 +20,30 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-java@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-java@v6
         with:
           distribution: temurin
           java-version: "17"
           cache: gradle
       - name: Build Android APK
+        id: build_apk
         run: |
           mkdir -p dist
           if [ -f gradlew ]; then
             chmod +x gradlew
             ./gradlew assembleDebug --no-daemon
             find . -path "*/outputs/apk/debug/*.apk" -exec cp {} dist/YouTubeFastPC-Plus-v10.3.0.apk \;
+          else
+            echo "No gradlew found — skipping APK build."
+          fi
+          if [ -f dist/YouTubeFastPC-Plus-v10.3.0.apk ]; then
+            echo "exists=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "exists=false" >> "$GITHUB_OUTPUT"
           fi
       - uses: actions/upload-artifact@v7
-        if: always()
+        if: steps.build_apk.outputs.exists == 'true'
         with:
           path: dist/YouTubeFastPC-Plus-v10.3.0.apk
           archive: false
@@ -45,7 +53,7 @@ jobs:
     runs-on: macos-26-intel
     timeout-minutes: 6
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Package iOS IPA (Unzipped Asset)
         run: |
           mkdir -p Payload/YouTubeFastPC.app dist
@@ -83,7 +91,6 @@ jobs:
           EOF
           zip -qr dist/YouTubeFastPC-Plus-v10.3.0.ipa Payload
       - uses: actions/upload-artifact@v7
-        if: always()
         with:
           path: dist/YouTubeFastPC-Plus-v10.3.0.ipa
           archive: false
@@ -94,8 +101,8 @@ jobs:
     if: always()
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
         with:
           path: artifacts
       - name: Publish v10.3.0-plus Release
