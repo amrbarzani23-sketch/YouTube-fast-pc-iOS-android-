@@ -54,6 +54,7 @@ jobs:
     needs: build-ios-ipa
     runs-on: ubuntu-latest
     steps:
+      - uses: actions/checkout@v7
       - uses: actions/download-artifact@v8
         with:
           path: artifacts
@@ -70,5 +71,5 @@ jobs:
             echo "No IPA artifact found."
             exit 1
           fi
-          gh release view "$TAG" >/dev/null 2>&1 || gh release create "$TAG" --title "YouTube Fast PC Plus $TAG" --notes "v10.3.0-plus (iOS 13+ & iPad, Android paused)" --latest
+          gh release view "$TAG" >/dev/null 2>&1 || gh release create "$TAG" --target "${{ github.sha }}" --title "YouTube Fast PC Plus $TAG" --notes "v10.3.0-plus (iOS 13+ & iPad, Android paused)" --latest
           gh release upload "$TAG" $FILES --clobber
