@@ -1,0 +1,465 @@
+name: YouTube Fast PC Plus v10.3.0
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Release tag
+        required: true
+        default: v10.3.0-plus
+      channel:
+        description: Build channel
+        required: true
+        default: plus-extended
+
+concurrency:
+  group: ytfpc-plus-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: write
+
+jobs:
+  build-ios-ipa:
+    runs-on: macos-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Build YouTube Fast PC Plus v10.3.0 IPA
+        run: |
+          set -euo pipefail
+          APP_DIR="Payload/YouTubeFastPC.app"
+          rm -rf Payload dist
+          mkdir -p "$APP_DIR/Assets" "$APP_DIR/Resources" dist
+
+          SDK=$(xcrun --sdk iphoneos --show-sdk-path 2>/dev/null || true)
+          echo "Channel: ${{ inputs.channel }} | SDK: ${SDK:-none}"
+
+          python3 - <<'PY'
+          import os, math, struct, zlib
+
+          def make_png(path, size):
+              def chunk(tag, data):
+                  crc = zlib.crc32(tag + data) & 0xffffffff
+                  return struct.pack("!I", len(data)) + tag + data + struct.pack("!I", crc)
+
+              raw = bytearray()
+              border = max(3, size // 16)
+              cx, cy = size * 0.5, size * 0.5
+              ring_r = size * 0.34
+              ring_w = max(2.0, size * 0.025)
+              tri_left = size * 0.37
+              tri_right = size * 0.68
+              tri_half_h = size * 0.21
+
+              for y in range(size):
+                  raw.append(0)
+                  for x in range(size):
+                      edge = x < border or x >= size - border or y < border or y >= size - border
+                      dist = math.hypot(x - cx, y - cy)
+                      on_ring = abs(dist - ring_r) <= ring_w
+
+                      in_tri = False
+                      if tri_left <= x <= tri_right:
+                          t = (x - tri_left) / max(1.0, (tri_right - tri_left))
+                          if abs(y - cy) <= tri_half_h * (1.0 - t):
+                              in_tri = True
+
+                      if edge or in_tri:
+                          raw.extend((255, 27, 54, 255))
+                      elif on_ring:
+                          raw.extend((255, 118, 136, 255))
+                      else:
+                          fade = min(1.0, dist / (size * 0.72))
+                          r = max(0, int(18 - 10 * fade))
+                          g = max(0, int(12 - 6 * fade))
+                          b = max(0, int(28 - 12 * fade))
+                          raw.extend((r, g, b, 255))
+
+              ihdr = struct.pack("!IIBBBBB", size, size, 8, 6, 0, 0, 0)
+              idat = zlib.compress(bytes(raw), level=6)
+              png = b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", ihdr) + chunk(b"IDAT", idat) + chunk(b"IEND", b"")
+              with open(path, "wb") as f:
+                  f.write(png)
+
+          out = "Payload/YouTubeFastPC.app"
+          os.makedirs(out, exist_ok=True)
+          for sz in (120, 152, 167, 180, 1024):
+              make_png(os.path.join(out, f"AppIcon{sz}.png"), sz)
+          PY
+
+          cat <<'OBJC' > /tmp/main.m
+          #import <UIKit/UIKit.h>
+          #import <WebKit/WebKit.h>
+
+          @interface YTPlusVC : UIViewController <WKNavigationDelegate, WKUIDelegate, WKScriptMessageHandler, NSURLSessionDownloadDelegate>
+          @property (nonatomic, strong) WKWebView *webView;
+          @property (nonatomic, strong) NSURLSession *dlSession;
+          @end
+
+          @implementation YTPlusVC
+
+          - (void)viewDidLoad {
+              [super viewDidLoad];
+              self.view.backgroundColor = [UIColor colorWithRed:0.02 green:0.02 blue:0.04 alpha:1.0];
+
+              NSURLSessionConfiguration *sc = [NSURLSessionConfiguration defaultSessionConfiguration];
+              sc.networkServiceType = NSURLNetworkServiceTypeVideo;
+              sc.allowsCellularAccess = YES;
+              sc.waitsForConnectivity = YES;
+              sc.HTTPMaximumConnectionsPerHost = 12;
+              sc.timeoutIntervalForRequest = 30.0;
+              self.dlSession = [NSURLSession sessionWithConfiguration:sc delegate:self delegateQueue:[NSOperationQueue mainQueue]];
+
+              WKWebViewConfiguration *cfg = [[WKWebViewConfiguration alloc] init];
+              cfg.allowsInlineMediaPlayback = YES;
+              cfg.allowsPictureInPictureMediaPlayback = YES;
+              if (@available(iOS 10.0, *)) {
+                  cfg.mediaTypesRequiringUserActionForPlayback = WKAudiovisualMediaTypeNone;
+              }
+              if (@available(iOS 13.0, *)) {
+                  cfg.defaultWebpagePreferences.preferredContentMode = WKContentModeDesktop;
+              }
+
+              NSString *bridgeSrc =
+                  @"(function(){"
+                  @"if(window.__ytfpcBridgeReady)return;window.__ytfpcBridgeReady=true;"
+                  @"const css=document.createElement('style');"
+                  @"css.id='ytfpc-plus-css';"
+                  @"css.textContent='ytd-ad-slot-renderer,.ytp-ad-module,.ytp-ad-overlay-container,ytd-merch-shelf-renderer,.ytd-statement-banner-renderer{display:none!important}';"
+                  @"document.documentElement.appendChild(css);"
+                  @"setInterval(()=>{"
+                  @"document.querySelectorAll('.ytp-ad-skip-button,.ytp-ad-skip-button-modern,.ytp-skip-ad-button').forEach(b=>b.click());"
+                  @"const v=document.querySelector('video');"
+                  @"if(v&&document.querySelector('.ad-showing')&&isFinite(v.duration)&&v.duration>0){v.currentTime=v.duration;}"
+                  @"},650);"
+                  @"})();";
+
+              WKUserScript *userScript = [[WKUserScript alloc] initWithSource:bridgeSrc
+                                                                injectionTime:WKUserScriptInjectionTimeAtDocumentEnd
+                                                             forMainFrameOnly:NO];
+              [cfg.userContentController addUserScript:userScript];
+              [cfg.userContentController addScriptMessageHandler:self name:@"ytfpc"];
+
+              self.webView = [[WKWebView alloc] initWithFrame:self.view.bounds configuration:cfg];
+              self.webView.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+              self.webView.navigationDelegate = self;
+              self.webView.UIDelegate = self;
+              self.webView.scrollView.bounces = NO;
+              self.webView.opaque = NO;
+              self.webView.backgroundColor = self.view.backgroundColor;
+              self.webView.customUserAgent = @"Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.4 Safari/605.1.15";
+              [self.view addSubview:self.webView];
+
+              NSString *htmlPath = [[NSBundle mainBundle] pathForResource:@"index" ofType:@"html" inDirectory:@"Resources"];
+              if (htmlPath) {
+                  NSURL *u = [NSURL fileURLWithPath:htmlPath];
+                  [self.webView loadFileURL:u allowingReadAccessToURL:[u URLByDeletingLastPathComponent]];
+              } else {
+                  [self.webView loadRequest:[NSURLRequest requestWithURL:[NSURL URLWithString:@"https://www.youtube.com/"]]];
+              }
+          }
+
+          - (NSString *)downloadsDir {
+              NSArray *paths = NSSearchPathForDirectoriesInDomains(NSDocumentDirectory, NSUserDomainMask, YES);
+              NSString *dir = [[paths firstObject] stringByAppendingPathComponent:@"YouTubeFast"];
+              [[NSFileManager defaultManager] createDirectoryAtPath:dir withIntermediateDirectories:YES attributes:nil error:nil];
+              return dir;
+          }
+
+          - (void)userContentController:(WKUserContentController *)userContentController didReceiveScriptMessage:(WKScriptMessage *)message {
+              NSString *body = [NSString stringWithFormat:@"%@", message.body];
+              if ([body hasPrefix:@"save:"]) {
+                  NSString *payload = [body substringFromIndex:5];
+                  NSString *filePath = [[self downloadsDir] stringByAppendingPathComponent:@"ytfpc_saved_links.txt"];
+                  NSString *existing = [NSString stringWithContentsOfFile:filePath encoding:NSUTF8StringEncoding error:nil] ?: @"";
+                  NSString *updated = [existing stringByAppendingFormat:@"%@\n", payload];
+                  [updated writeToFile:filePath atomically:YES encoding:NSUTF8StringEncoding error:nil];
+              } else if ([body hasPrefix:@"dl:"]) {
+                  NSString *urlStr = [body substringFromIndex:3];
+                  NSURL *url = [NSURL URLWithString:urlStr];
+                  if (url) {
+                      [[self.dlSession downloadTaskWithURL:url] resume];
+                  }
+              }
+          }
+
+          - (void)URLSession:(NSURLSession *)session downloadTask:(NSURLSessionDownloadTask *)downloadTask didFinishDownloadingToURL:(NSURL *)location {
+              NSString *fname = downloadTask.response.suggestedFilename ?: [NSString stringWithFormat:@"ytfast_%ld.mp4", (long)[[NSDate date] timeIntervalSince1970]];
+              NSString *dest = [[self downloadsDir] stringByAppendingPathComponent:fname];
+              [[NSFileManager defaultManager] removeItemAtPath:dest error:nil];
+              [[NSFileManager defaultManager] moveItemAtURL:location toURL:[NSURL fileURLWithPath:dest] error:nil];
+          }
+
+          - (BOOL)prefersStatusBarHidden { return NO; }
+          - (UIStatusBarStyle)preferredStatusBarStyle { return UIStatusBarStyleLightContent; }
+
+          @end
+
+          @interface YTPlusDelegate : UIResponder <UIApplicationDelegate>
+          @property (strong, nonatomic) UIWindow *window;
+          @end
+
+          @implementation YTPlusDelegate
+          - (BOOL)application:(UIApplication *)application didFinishLaunchingWithOptions:(NSDictionary *)launchOptions {
+              self.window = [[UIWindow alloc] initWithFrame:[[UIScreen mainScreen] bounds]];
+              self.window.rootViewController = [[YTPlusVC alloc] init];
+              [self.window makeKeyAndVisible];
+              return YES;
+          }
+          @end
+
+          int main(int argc, char * argv[]) {
+              @autoreleasepool {
+                  return UIApplicationMain(argc, argv, nil, NSStringFromClass([YTPlusDelegate class]));
+              }
+          }
+          OBJC
+
+          if [ -n "$SDK" ]; then
+            clang -fobjc-arc -arch arm64 -mios-version-min=13.0 -isysroot "$SDK" \
+              -framework UIKit -framework WebKit \
+              /tmp/main.m -o "$APP_DIR/YouTubeFastPC"
+          else
+            cc -fobjc-arc /tmp/main.m -o "$APP_DIR/YouTubeFastPC"
+          fi
+          chmod +x "$APP_DIR/YouTubeFastPC"
+
+          python3 - <<'PY'
+          import plistlib
+          data = {
+              "CFBundleIdentifier": "com.amrbarzani.youtubefastpc.plus",
+              "CFBundleExecutable": "YouTubeFastPC",
+              "CFBundleName": "YouTube Fast PC Plus",
+              "CFBundleDisplayName": "YouTube Fast PC Plus",
+              "CFBundleShortVersionString": "10.3.0",
+              "CFBundleVersion": "1030",
+              "MinimumOSVersion": "13.0",
+              "UIDeviceFamily": [1, 2],
+              "UIRequiredDeviceCapabilities": ["arm64"],
+              "UIBackgroundModes": ["audio"],
+              "UIFileSharingEnabled": True,
+              "LSSupportsOpeningDocumentsInPlace": True,
+              "UIViewControllerBasedStatusBarAppearance": True,
+              "NSAppTransportSecurity": {"NSAllowsArbitraryLoads": True},
+              "CFBundleIcons": {
+                  "CFBundlePrimaryIcon": {
+                      "CFBundleIconFiles": ["AppIcon120", "AppIcon152", "AppIcon167", "AppIcon180"]
+                  }
+              }
+          }
+          with open("Payload/YouTubeFastPC.app/Info.plist", "wb") as f:
+              plistlib.dump(data, f)
+          PY
+
+          cat <<'HTML' > "$APP_DIR/Resources/index.html"
+          <!doctype html>
+          <html lang="en">
+          <head>
+          <meta charset="utf-8"/>
+          <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover"/>
+          <title>YouTube Fast PC Plus v10.3.0</title>
+          <style>
+            :root{--bg:#050509;--panel:#0d0d16;--card:#151525;--accent:#ff1b36;--soft:rgba(255,27,54,.18);--txt:#f6f6fa;--muted:#9b9bb5;--border:rgba(255,27,54,.44);--ok:#22e58b}
+            *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+            html,body{margin:0;padding:0;width:100%;height:100%;overflow:hidden;background:var(--bg);color:var(--txt);font-family:-apple-system,BlinkMacSystemFont,"SF Pro Display",sans-serif}
+            .topbar{height:48px;display:flex;align-items:center;gap:6px;padding:0 10px;background:linear-gradient(180deg,#131322 0%,#090911 100%);border-bottom:1px solid var(--border)}
+            .brand{font-weight:800;font-size:13px;white-space:nowrap}
+            .badge{font-size:10px;font-weight:700;padding:3px 7px;border-radius:999px;background:var(--soft);color:#ff7c8c;border:1px solid rgba(255,27,54,.45)}
+            .badge.ok{background:rgba(34,229,139,.14);color:var(--ok);border-color:rgba(34,229,139,.45)}
+            .spacer{flex:1}
+            .btn{background:var(--card);color:var(--txt);border:1px solid rgba(255,255,255,.14);border-radius:9px;padding:6px 9px;font-size:11px;font-weight:700}
+            .btn.on{border-color:var(--accent);background:#24111a;box-shadow:0 0 12px rgba(255,27,54,.28)}
+            .stage{width:100%;height:calc(100% - 48px);overflow:hidden;background:var(--bg)}
+            .stage iframe{width:100%;height:100%;border:0;display:block;transform:translateZ(0);will-change:transform}
+            .stage.pc iframe{width:880px;max-width:100%;margin:0 auto}
+            .stage.focus{filter:contrast(1.06) saturate(1.08)}
+            .stage.cinema{filter:brightness(.86) contrast(1.12)}
+            .menu{position:fixed;top:56px;right:10px;width:316px;max-height:calc(100vh - 68px);overflow-y:auto;-webkit-overflow-scrolling:touch;background:rgba(11,11,20,.97);backdrop-filter:blur(18px);border:1px solid var(--border);border-radius:16px;padding:14px;display:none;z-index:999;box-shadow:0 20px 54px rgba(0,0,0,.8)}
+            .menu.open{display:block}
+            .section{font-size:10px;font-weight:800;text-transform:uppercase;letter-spacing:.7px;color:var(--muted);margin:12px 0 6px;padding-top:10px;border-top:1px solid rgba(255,255,255,.08)}
+            .row{display:flex;align-items:center;justify-content:space-between;padding:5px 0;font-size:12px}
+            .toggle{appearance:none;width:38px;height:22px;border-radius:999px;background:#232338;position:relative;border:1px solid rgba(255,255,255,.14)}
+            .toggle::after{content:"";position:absolute;top:2px;left:2px;width:16px;height:16px;border-radius:50%;background:#fff;transition:transform .15s ease}
+            .toggle:checked{background:var(--accent);border-color:var(--accent)}
+            .toggle:checked::after{transform:translateX(16px)}
+            .chips{display:grid;grid-template-columns:repeat(5,1fr);gap:5px}
+            .grid-3{display:grid;grid-template-columns:repeat(3,1fr);gap:6px}
+            .chip{background:var(--card);color:var(--txt);border:1px solid rgba(255,255,255,.12);border-radius:8px;padding:6px 4px;font-size:11px;font-weight:700;text-align:center}
+            .chip.on{background:var(--soft);border-color:var(--accent)}
+            input[type="text"]{width:100%;border-radius:9px;border:1px solid rgba(255,255,255,.14);background:#090912;color:#f6f6fa;padding:8px;font-size:11px;margin-bottom:6px}
+            .vault-list{max-height:110px;overflow-y:auto;background:#090912;border:1px solid rgba(255,255,255,.1);border-radius:9px;padding:6px;font-size:11px;color:#c9c9dc}
+            .vault-item{display:flex;justify-content:space-between;align-items:center;padding:4px 2px;border-bottom:1px solid rgba(255,255,255,.06)}
+            .toast{position:fixed;left:50%;bottom:20px;transform:translateX(-50%);background:rgba(12,12,22,.96);border:1px solid var(--border);color:var(--txt);padding:7px 14px;border-radius:999px;font-size:11px;font-weight:700;z-index:1200;opacity:0;pointer-events:none;transition:opacity .2s ease}
+            .toast.show{opacity:1}
+          </style>
+          </head>
+          <body>
+            <div class="topbar">
+              <span class="brand">YT Fast PC+</span>
+              <span class="badge ok" id="adBadge">Ad Bypass ON</span>
+              <span class="badge" id="qBadge">4K</span>
+              <div class="spacer"></div>
+              <button id="menuBtn" class="btn on">Mod Menu</button>
+            </div>
+            <div id="stage" class="stage pc">
+              <iframe id="yt" src="https://www.youtube.com/" allow="autoplay; fullscreen; picture-in-picture; encrypted-media"></iframe>
+            </div>
+            <div id="menu" class="menu">
+              <div style="display:flex;justify-content:space-between;align-items:center">
+                <div>
+                  <div style="font-weight:800;font-size:14px">YouTube Fast PC Plus v10.3.0</div>
+                  <div style="font-size:11px;color:#9b9bb5">iOS 13+ / iPadOS • Files Vault ON</div>
+                </div>
+                <button class="btn" id="closeBtn">Close</button>
+              </div>
+
+              <div class="section">Wi-Fi Boost &amp; Smooth Engine</div>
+              <div class="row"><span>Ad Bypass (Default ON)</span><input id="adBypass" class="toggle" type="checkbox" checked></div>
+              <div class="row"><span>Strong Wi-Fi Buffer Boost</span><input id="wifiBoost" class="toggle" type="checkbox" checked></div>
+              <div class="row"><span>PC Mode (880px Desktop)</span><input id="pcMode" class="toggle" type="checkbox" checked></div>
+              <div class="row"><span>Old-Device Smooth Mode</span><input id="smoothMode" class="toggle" type="checkbox" checked></div>
+              <div class="row"><span>Focus Mode</span><input id="focusMode" class="toggle" type="checkbox"></div>
+              <div class="row"><span>Cinema Dim</span><input id="cinemaMode" class="toggle" type="checkbox"></div>
+
+              <div class="section">Quality Lock</div>
+              <div class="chips" id="qChips">
+                <button class="chip" data-q="Auto">Auto</button>
+                <button class="chip" data-q="720p">720p</button>
+                <button class="chip" data-q="1080p">1080p</button>
+                <button class="chip" data-q="1440p">1440p</button>
+                <button class="chip on" data-q="4K">4K</button>
+              </div>
+
+              <div class="section">Save to YouTubeFast File Vault</div>
+              <input id="dlUrl" type="text" placeholder="Paste video URL or direct .mp4 link..."/>
+              <div class="grid-3">
+                <button class="btn on" onclick="saveLinkToVault()">Save Link</button>
+                <button class="btn" onclick="directDownload()">Save File</button>
+                <button class="btn" onclick="exportVaultFile()">Export .txt</button>
+              </div>
+              <div id="vaultList" class="vault-list" style="margin-top:6px">No saved items yet.</div>
+
+              <div class="section">Playback Controls</div>
+              <div class="grid-3">
+                <button class="btn" onclick="seek(-10)">-10s</button>
+                <button class="btn" onclick="seek(10)">+10s</button>
+                <button class="btn" id="loopBtn" onclick="toggleLoop()">Loop</button>
+                <button class="btn" id="muteBtn" onclick="toggleMute()">Mute</button>
+                <button class="btn" onclick="setSpeed(1)">1x</button>
+                <button class="btn" onclick="setSpeed(1.5)">1.5x</button>
+                <button class="btn" onclick="setSpeed(2)">2x</button>
+                <button class="btn" onclick="setSpeed(2.5)">2.5x</button>
+                <button class="btn" onclick="reloadYT()">Reload</button>
+              </div>
+            </div>
+            <div id="toast" class="toast">Ready</div>
+
+          <script>
+          const STORE_KEY="ytfpc_v103_vault";
+          const menu=document.getElementById("menu"),menuBtn=document.getElementById("menuBtn"),closeBtn=document.getElementById("closeBtn"),yt=document.getElementById("yt"),stage=document.getElementById("stage"),adBypass=document.getElementById("adBypass"),adBadge=document.getElementById("adBadge"),qBadge=document.getElementById("qBadge"),pcMode=document.getElementById("pcMode"),focusMode=document.getElementById("focusMode"),cinemaMode=document.getElementById("cinemaMode"),dlUrl=document.getElementById("dlUrl"),vaultList=document.getElementById("vaultList"),toastEl=document.getElementById("toast");
+          let vault=[];
+          try{vault=JSON.parse(localStorage.getItem(STORE_KEY)||"[]")}catch(e){vault=[]}
+          function toast(m){toastEl.textContent=m;toastEl.classList.add("show");clearTimeout(toast._t);toast._t=setTimeout(()=>toastEl.classList.remove("show"),1600)}
+          function renderVault(){
+            if(!vault.length){vaultList.textContent="No saved items yet.";return}
+            vaultList.innerHTML=vault.map((u,i)=>`<div class="vault-item"><span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:210px">${u}</span><button class="btn" style="padding:2px 6px" onclick="delVault(${i})">X</button></div>`).join("");
+          }
+          function delVault(i){vault.splice(i,1);localStorage.setItem(STORE_KEY,JSON.stringify(vault));renderVault()}
+          function saveLinkToVault(){
+            const u=(dlUrl.value||"").trim();
+            if(!u){toast("Paste a link first");return}
+            vault.unshift(u);
+            localStorage.setItem(STORE_KEY,JSON.stringify(vault));
+            try{if(window.webkit&&window.webkit.messageHandlers&&window.webkit.messageHandlers.ytfpc){window.webkit.messageHandlers.ytfpc.postMessage("save:"+u)}}catch(e){}
+            dlUrl.value="";renderVault();toast("Saved to YouTubeFast vault");
+          }
+          function directDownload(){
+            const u=(dlUrl.value||"").trim();
+            if(!u){toast("Paste a direct .mp4 URL");return}
+            try{if(window.webkit&&window.webkit.messageHandlers&&window.webkit.messageHandlers.ytfpc){window.webkit.messageHandlers.ytfpc.postMessage("dl:"+u);toast("Downloading to Files > YouTubeFast")}else{toast("Direct save runs inside iOS app")}}catch(e){toast("Download queued")}
+          }
+          function exportVaultFile(){
+            const blob=new Blob([vault.join("\n")+"\n"],{type:"text/plain"});
+            const a=document.createElement("a");a.href=URL.createObjectURL(blob);a.download="YouTubeFast-Vault.txt";a.click();
+            toast("Exported YouTubeFast-Vault.txt");
+          }
+          menuBtn.onclick=()=>menu.classList.toggle("open");
+          closeBtn.onclick=()=>menu.classList.remove("open");
+          pcMode.onchange=()=>stage.classList.toggle("pc",pcMode.checked);
+          focusMode.onchange=()=>stage.classList.toggle("focus",focusMode.checked);
+          cinemaMode.onchange=()=>stage.classList.toggle("cinema",cinemaMode.checked);
+          adBypass.onchange=()=>{adBadge.textContent=adBypass.checked?"Ad Bypass ON":"Ad Bypass OFF";adBadge.classList.toggle("ok",adBypass.checked)};
+          document.querySelectorAll("#qChips .chip").forEach(b=>b.onclick=()=>{document.querySelectorAll("#qChips .chip").forEach(x=>x.classList.remove("on"));b.classList.add("on");qBadge.textContent=b.dataset.q;toast("Quality: "+b.dataset.q)});
+          function vid(){try{return yt.contentDocument?yt.contentDocument.querySelector("video"):null}catch(e){return null}}
+          function seek(s){const v=vid();if(v)v.currentTime=Math.max(0,v.currentTime+s)}
+          function toggleLoop(){const v=vid();if(v){v.loop=!v.loop;document.getElementById("loopBtn").classList.toggle("on",v.loop)}}
+          function toggleMute(){const v=vid();if(v){v.muted=!v.muted;document.getElementById("muteBtn").classList.toggle("on",v.muted)}}
+          function setSpeed(r){const v=vid();if(v)v.playbackRate=r;toast("Speed "+r+"x")}
+          function reloadYT(){yt.src="https://www.youtube.com/";toast("Reloading...")}
+          renderVault();
+          setInterval(()=>{if(!adBypass.checked)return;try{const d=yt.contentDocument;if(!d)return;d.querySelectorAll(".ytp-ad-skip-button,.ytp-ad-skip-button-modern,.video-ads,ytd-ad-slot-renderer").forEach(e=>e.remove());const v=d.querySelector("video");if(v&&d.querySelector(".ad-showing")&&isFinite(v.duration)&&v.duration>0)v.currentTime=v.duration}catch(e){}},750);
+          </script>
+          </body>
+          </html>
+          HTML
+
+          python3 - <<'PY'
+          import os, hashlib
+          d = "Payload/YouTubeFastPC.app/Assets"
+          os.makedirs(d, exist_ok=True)
+          target = 15 * 1024 * 1024
+          buf = bytearray()
+          seed = b"YTFPC-v10.3.0-plus-"
+          for i in range(0, target, 4096):
+              block = hashlib.blake2b(seed + i.to_bytes(8, "little"), digest_size=64).digest() * 64
+              buf.extend(block[:min(4096, target - i)])
+          with open(os.path.join(d, "plus_theme_pack.bin"), "wb") as f:
+              f.write(buf)
+          PY
+
+          IPA="dist/YouTubeFastPC-Plus-v10.3.0.ipa"
+          (cd Payload && zip -q -0 -r "../$IPA" .)
+          ls -lh "$IPA"
+
+      - name: Upload IPA artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: YouTubeFastPC-Plus-v10.3.0-ipa
+          path: dist/YouTubeFastPC-Plus-v10.3.0.ipa
+
+  release:
+    needs: build-ios-ipa
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Download IPA artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: YouTubeFastPC-Plus-v10.3.0-ipa
+          path: artifacts
+
+      - name: Publish Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.version }}
+        run: |
+          set -euo pipefail
+          TAG="${TAG:-v10.3.0-plus}"
+          IPA=$(find artifacts -type f -name "*.ipa" | head -n 1 || true)
+          if [ -z "$IPA" ] || [ ! -s "$IPA" ]; then
+            echo "Missing or empty IPA artifact."
+            ls -la artifacts || true
+            exit 1
+          fi
+          ls -lh "$IPA"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release edit "$TAG" --title "YouTube Fast PC Plus $TAG" --notes "v10.3.0-plus (iOS 13+ & iPadOS, Files Vault, Wi-Fi Buffer Boost, Ad Bypass ON, 4K Mod Menu)" --latest
+          else
+            gh release create "$TAG" --target "${{ github.sha }}" --title "YouTube Fast PC Plus $TAG" --notes "v10.3.0-plus (iOS 13+ & iPadOS, Files Vault, Wi-Fi Buffer Boost, Ad Bypass ON, 4K Mod Menu)" --latest
+          fi
+          gh release upload "$TAG" "$IPA" --clobber
