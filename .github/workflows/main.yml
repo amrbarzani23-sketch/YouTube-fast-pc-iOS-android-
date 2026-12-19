@@ -18,7 +18,7 @@ permissions:
 jobs:
   build-ios-ipa:
     runs-on: macos-26-intel
-    timeout-minutes: 8
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v7
 
@@ -30,6 +30,7 @@ jobs:
           mkdir -p "$APP_DIR/Assets" "$APP_DIR/Resources" dist
 
           SDK=$(xcrun --sdk iphoneos --show-sdk-path 2>/dev/null || true)
+          echo "iPhoneOS SDK: ${SDK:-none}"
 
           # Generate real PNG app icons (dark void + red neon border + play triangle)
           python3 - <<'PY'
@@ -41,7 +42,7 @@ def make_png(path, size):
         return struct.pack("!I", len(data)) + tag + data + struct.pack("!I", crc)
     raw = bytearray()
     border = max(3, size // 16)
-    cx, cy = size * 0.5, size * 0.5
+    cy = size * 0.5
     tri_left = size * 0.36
     tri_right = size * 0.68
     tri_half_h = size * 0.22
@@ -55,9 +56,7 @@ def make_png(path, size):
                 max_dy = tri_half_h * (1.0 - t)
                 if abs(y - cy) <= max_dy:
                     in_tri = True
-            if edge:
-                raw.extend((255, 27, 54, 255))
-            elif in_tri:
+            if edge or in_tri:
                 raw.extend((255, 27, 54, 255))
             else:
                 raw.extend((10, 10, 16, 255))
@@ -73,7 +72,7 @@ for sz in (120, 152, 167, 180, 1024):
     make_png(os.path.join(out, f"AppIcon{sz}.png"), sz)
 PY
 
-          # Compile Swift ViewController if present; otherwise build full UIKit + WebKit arm64 binary
+          # Compile Swift ViewController if present; otherwise build clean UIKit + WebKit arm64 binary
           SRC=""
           if [ -f ios/ViewController.swift ]; then
             SRC="ios/ViewController.swift"
@@ -110,10 +109,26 @@ PY
         cfg.defaultWebpagePreferences.preferredContentMode = WKContentModeDesktop;
     }
 
+    NSString *plusScriptSrc =
+        @"(function(){"
+        @"if(window.__ytfpcPlusLoaded)return;window.__ytfpcPlusLoaded=true;"
+        @"const style=document.createElement('style');"
+        @"style.textContent='ytd-ad-slot-renderer,.ytp-ad-module,.ytp-ad-overlay-container,ytd-merch-shelf-renderer{display:none!important}';"
+        @"document.documentElement.appendChild(style);"
+        @"setInterval(()=>{"
+        @"document.querySelectorAll('.ytp-ad-skip-button,.ytp-ad-skip-button-modern,.ytp-skip-ad-button').forEach(b=>b.click());"
+        @"const v=document.querySelector('video');"
+        @"if(v&&document.querySelector('.ad-showing')&&isFinite(v.duration)&&v.duration>0){v.currentTime=v.duration;}"
+        @"},700);"
+        @"})();";
+    WKUserScript *plusScript = [[WKUserScript alloc] initWithSource:plusScriptSrc
+                                                     injectionTime:WKUserScriptInjectionTimeAtDocumentEnd
+                                                  forMainFrameOnly:NO];
+    [cfg.userContentController addUserScript:plusScript];
+
     self.webView = [[WKWebView alloc] initWithFrame:self.view.bounds configuration:cfg];
     self.webView.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
     self.webView.navigationDelegate = self;
-    self.webView.UIDeviceDelegate;
     self.webView.UIDelegate = self;
     self.webView.scrollView.bounces = NO;
     self.webView.opaque = NO;
@@ -159,8 +174,6 @@ int main(int argc, char * argv[]) {
     }
 }
 OBJC
-            # Remove accidental typo line before compiling
-            sed -i '' '/self\.webView\.UIDeviceDelegate;/d' /tmp/main.m
             if [ -n "$SDK" ]; then
               clang -arch arm64 -mios-version-min=13.0 -isysroot "$SDK" \
                 -framework UIKit -framework WebKit \
@@ -171,7 +184,6 @@ OBJC
           fi
           chmod +x "$APP_DIR/YouTubeFastPC"
 
-          # Write Info.plist with CFBundleIcons so ESign/iOS displays the icon
           python3 - <<'PY'
 import plistlib
 data = {
@@ -197,7 +209,6 @@ with open("Payload/YouTubeFastPC.app/Info.plist", "wb") as f:
     plistlib.dump(data, f)
 PY
 
-          # Write full Plus UI index.html (Ad Bypass ON, Quality Selector, Smooth Engine, Mod Menu)
           if [ -f ios/index.html ]; then
             cp ios/index.html "$APP_DIR/Resources/index.html"
           elif [ -f index.html ]; then
@@ -211,439 +222,85 @@ PY
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover"/>
 <title>YouTube Fast PC Plus v10.3.0</title>
 <style>
-  :root {
-    --bg: #050509;
-    --panel: #0c0c14;
-    --card: #141422;
-    --accent: #ff1b36;
-    --accent-soft: rgba(255, 27, 54, 0.18);
-    --txt: #f6f6fa;
-    --muted: #9898b0;
-    --border: rgba(255, 27, 54, 0.42);
-    --ok: #22e58b;
-  }
-  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
-  html, body {
-    margin: 0;
-    padding: 0;
-    width: 100%;
-    height: 100%;
-    overflow: hidden;
-    background: var(--bg);
-    color: var(--txt);
-    font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", sans-serif;
-  }
-  .topbar {
-    height: 48px;
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    padding: 0 10px;
-    background: linear-gradient(180deg, #11111d 0%, #090910 100%);
-    border-bottom: 1px solid var(--border);
-  }
-  .brand {
-    font-weight: 800;
-    font-size: 13px;
-    letter-spacing: 0.2px;
-    white-space: nowrap;
-  }
-  .badge {
-    font-size: 10px;
-    font-weight: 600;
-    padding: 3px 8px;
-    border-radius: 999px;
-    background: var(--accent-soft);
-    color: #ff7b8b;
-    border: 1px solid rgba(255, 27, 54, 0.45);
-    white-space: nowrap;
-  }
-  .badge.ok {
-    background: rgba(34, 229, 139, 0.14);
-    color: var(--ok);
-    border-color: rgba(34, 229, 139, 0.45);
-  }
-  .spacer { flex: 1; }
-  .btn {
-    background: var(--card);
-    color: var(--txt);
-    border: 1px solid rgba(255, 255, 255, 0.14);
-    border-radius: 9px;
-    padding: 6px 10px;
-    font-size: 12px;
-    font-weight: 600;
-    transition: transform 0.12s ease, border-color 0.15s ease, box-shadow 0.15s ease;
-  }
-  .btn:active { transform: scale(0.95); }
-  .btn.on {
-    border-color: var(--accent);
-    box-shadow: 0 0 12px rgba(255, 27, 54, 0.32);
-    background: #1c1017;
-  }
-  .stage {
-    position: relative;
-    width: 100%;
-    height: calc(100% - 48px);
-    background: var(--bg);
-    overflow: hidden;
-  }
-  .stage iframe {
-    width: 100%;
-    height: 100%;
-    border: 0;
-    display: block;
-    background: var(--bg);
-    transform: translateZ(0);
-    will-change: transform;
-  }
-  .stage.pc iframe {
-    width: 880px;
-    max-width: 100%;
-    margin: 0 auto;
-    box-shadow: 0 0 36px rgba(0, 0, 0, 0.85);
-  }
-  .stage.focus {
-    filter: contrast(1.04) saturate(1.06);
-  }
-  .menu {
-    position: fixed;
-    top: 56px;
-    right: 10px;
-    width: 292px;
-    max-height: calc(100vh - 70px);
-    overflow-y: auto;
-    -webkit-overflow-scrolling: touch;
-    background: rgba(11, 11, 19, 0.97);
-    backdrop-filter: blur(18px);
-    -webkit-backdrop-filter: blur(18px);
-    border: 1px solid var(--border);
-    border-radius: 16px;
-    padding: 14px;
-    z-index: 999;
-    display: none;
-    box-shadow: 0 18px 48px rgba(0, 0, 0, 0.72);
-  }
-  .menu.open { display: block; }
-  .menu-head {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    margin-bottom: 4px;
-  }
-  .menu-title { font-size: 14px; font-weight: 800; }
-  .menu-sub { font-size: 11px; color: var(--muted); margin-bottom: 10px; }
-  .section {
-    font-size: 10px;
-    font-weight: 700;
-    text-transform: uppercase;
-    letter-spacing: 0.7px;
-    color: var(--muted);
-    margin: 12px 0 6px;
-    border-top: 1px solid rgba(255, 255, 255, 0.08);
-    padding-top: 10px;
-  }
-  .row {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    padding: 5px 0;
-    font-size: 12px;
-  }
-  .toggle {
-    appearance: none;
-    width: 38px;
-    height: 22px;
-    border-radius: 999px;
-    background: #232336;
-    position: relative;
-    transition: background 0.16s ease;
-    border: 1px solid rgba(255, 255, 255, 0.12);
-  }
-  .toggle::after {
-    content: "";
-    position: absolute;
-    top: 2px;
-    left: 2px;
-    width: 16px;
-    height: 16px;
-    border-radius: 50%;
-    background: #fff;
-    transition: transform 0.16s ease;
-  }
-  .toggle:checked {
-    background: var(--accent);
-    border-color: var(--accent);
-  }
-  .toggle:checked::after {
-    transform: translateX(16px);
-  }
-  .chips {
-    display: grid;
-    grid-template-columns: repeat(5, 1fr);
-    gap: 5px;
-  }
-  .grid-3 {
-    display: grid;
-    grid-template-columns: repeat(3, 1fr);
-    gap: 6px;
-  }
-  .chip {
-    background: var(--card);
-    color: var(--txt);
-    border: 1px solid rgba(255, 255, 255, 0.12);
-    border-radius: 8px;
-    padding: 6px 4px;
-    font-size: 11px;
-    font-weight: 700;
-    text-align: center;
-  }
-  .chip.on {
-    background: var(--accent-soft);
-    border-color: var(--accent);
-    color: #fff;
-  }
-  .toast {
-    position: fixed;
-    left: 50%;
-    bottom: 20px;
-    transform: translateX(-50%);
-    background: rgba(12, 12, 20, 0.94);
-    border: 1px solid var(--border);
-    color: var(--txt);
-    padding: 7px 14px;
-    border-radius: 999px;
-    font-size: 11px;
-    font-weight: 600;
-    z-index: 1200;
-    opacity: 0;
-    pointer-events: none;
-    transition: opacity 0.2s ease;
-  }
-  .toast.show { opacity: 1; }
-  .stats {
-    position: fixed;
-    left: 10px;
-    top: 56px;
-    background: rgba(10, 10, 18, 0.86);
-    border: 1px solid rgba(255, 255, 255, 0.14);
-    border-radius: 10px;
-    padding: 6px 10px;
-    font-size: 10px;
-    font-family: ui-monospace, SFMono-Regular, monospace;
-    color: #d6d6e6;
-    z-index: 900;
-    display: none;
-  }
-  .stats.show { display: block; }
+  :root{--bg:#050509;--panel:#0c0c14;--card:#141422;--accent:#ff1b36;--txt:#f6f6fa;--muted:#9898b0;--border:rgba(255,27,54,.42);--ok:#22e58b}
+  *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+  html,body{margin:0;padding:0;width:100%;height:100%;overflow:hidden;background:var(--bg);color:var(--txt);font-family:-apple-system,BlinkMacSystemFont,"SF Pro Display",sans-serif}
+  .topbar{height:48px;display:flex;align-items:center;gap:8px;padding:0 10px;background:#0c0c14;border-bottom:1px solid var(--border)}
+  .brand{font-weight:800;font-size:13px;white-space:nowrap}
+  .badge{font-size:10px;font-weight:700;padding:3px 8px;border-radius:999px;background:rgba(255,27,54,.18);color:#ff7b8b;border:1px solid rgba(255,27,54,.45)}
+  .badge.ok{background:rgba(34,229,139,.14);color:var(--ok);border-color:rgba(34,229,139,.45)}
+  .spacer{flex:1}
+  .btn{background:var(--card);color:var(--txt);border:1px solid rgba(255,255,255,.14);border-radius:9px;padding:6px 10px;font-size:12px;font-weight:600}
+  .btn.on{border-color:var(--accent);background:#1c1017}
+  .stage{width:100%;height:calc(100% - 48px);overflow:hidden}
+  .stage iframe{width:100%;height:100%;border:0;display:block;transform:translateZ(0);will-change:transform}
+  .stage.pc iframe{width:880px;max-width:100%;margin:0 auto}
+  .menu{position:fixed;top:56px;right:10px;width:286px;max-height:calc(100vh - 70px);overflow-y:auto;background:rgba(11,11,19,.97);border:1px solid var(--border);border-radius:16px;padding:14px;display:none;z-index:999}
+  .menu.open{display:block}
+  .row{display:flex;align-items:center;justify-content:space-between;padding:6px 0;font-size:12px}
+  .chips{display:grid;grid-template-columns:repeat(5,1fr);gap:5px;margin:6px 0}
+  .chip{background:var(--card);color:var(--txt);border:1px solid rgba(255,255,255,.12);border-radius:8px;padding:6px 4px;font-size:11px;font-weight:700}
+  .chip.on{border-color:var(--accent);background:rgba(255,27,54,.2)}
+  .grid-3{display:grid;grid-template-columns:repeat(3,1fr);gap:6px;margin-top:8px}
 </style>
 </head>
 <body>
   <div class="topbar">
-    <span class="brand">YT Fast PC Plus</span>
+    <span class="brand">Plus YouTube</span>
     <span class="badge ok" id="adBadge">Ad Bypass ON</span>
     <span class="badge" id="qBadge">4K</span>
     <div class="spacer"></div>
     <button id="menuBtn" class="btn on">Mod Menu</button>
   </div>
-
   <div id="stage" class="stage pc">
     <iframe id="yt" src="https://www.youtube.com/" allow="autoplay; fullscreen; picture-in-picture; encrypted-media"></iframe>
   </div>
-
-  <div id="stats" class="stats">FPS: 60 | Q: 4K | Ads Blocked: <span id="adsCount">0</span></div>
-
   <div id="menu" class="menu">
-    <div class="menu-head">
-      <div class="menu-title">YouTube Fast PC Plus v10.3.0</div>
-      <button class="btn" id="closeBtn">Close</button>
-    </div>
-    <div class="menu-sub">iOS 13+ / iPadOS &bull; Smooth Engine &bull; Android Paused</div>
-
-    <div class="section">Core Protection &amp; Smoothness</div>
-    <div class="row"><span>Ad Bypass (Default ON)</span><input id="adBypass" class="toggle" type="checkbox" checked></div>
-    <div class="row"><span>Ultra Smooth 60fps Boost</span><input id="smoothBoost" class="toggle" type="checkbox" checked></div>
-    <div class="row"><span>Old-Device (Potato) Boost</span><input id="potato" class="toggle" type="checkbox"></div>
-    <div class="row"><span>PC Mode (880px Desktop)</span><input id="pcMode" class="toggle" type="checkbox" checked></div>
-    <div class="row"><span>Show Stats Overlay</span><input id="showStats" class="toggle" type="checkbox"></div>
-
-    <div class="section">Video Quality Lock</div>
-    <div class="chips" id="qualityChips">
-      <button class="chip" data-q="auto">Auto</button>
+    <div style="font-weight:800;font-size:14px">YouTube Fast PC Plus v10.3.0</div>
+    <div style="font-size:11px;color:#9898b0;margin-bottom:8px">iOS 13+ / iPadOS &bull; Android Paused</div>
+    <div class="row"><span>Ad Bypass (Default)</span><input id="adBypass" type="checkbox" checked></div>
+    <div class="row"><span>PC Mode (880px)</span><input id="pcMode" type="checkbox" checked></div>
+    <div class="row"><span>Old-Device Boost</span><input id="potato" type="checkbox"></div>
+    <div class="row"><span>Hide Shorts</span><input id="hideShorts" type="checkbox"></div>
+    <div class="row"><span>Hide Comments</span><input id="hideComments" type="checkbox"></div>
+    <div class="chips" id="qChips">
+      <button class="chip" data-q="Auto">Auto</button>
       <button class="chip" data-q="720p">720p</button>
       <button class="chip" data-q="1080p">1080p</button>
       <button class="chip" data-q="1440p">1440p</button>
       <button class="chip on" data-q="4K">4K</button>
     </div>
-
-    <div class="section">Interface &amp; Focus</div>
-    <div class="row"><span>Hide Shorts</span><input id="hideShorts" class="toggle" type="checkbox"></div>
-    <div class="row"><span>Hide Comments</span><input id="hideComments" class="toggle" type="checkbox"></div>
-    <div class="row"><span>Focus Mode (Contrast)</span><input id="focusMode" class="toggle" type="checkbox"></div>
-
-    <div class="section">Playback Controls</div>
     <div class="grid-3">
       <button class="btn" onclick="seek(-10)">-10s</button>
       <button class="btn" onclick="seek(10)">+10s</button>
       <button class="btn" id="loopBtn" onclick="toggleLoop()">Loop</button>
       <button class="btn" id="muteBtn" onclick="toggleMute()">Mute</button>
-      <button class="btn" onclick="setSpeed(0.5)">0.5x</button>
       <button class="btn" onclick="setSpeed(1)">1x</button>
       <button class="btn" onclick="setSpeed(1.5)">1.5x</button>
       <button class="btn" onclick="setSpeed(2)">2x</button>
       <button class="btn" onclick="setSpeed(2.5)">2.5x</button>
-      <button class="btn" onclick="setSleep(15)">Sleep 15m</button>
-      <button class="btn" onclick="setSleep(30)">Sleep 30m</button>
       <button class="btn" onclick="reloadYT()">Reload</button>
     </div>
   </div>
-
-  <div id="toast" class="toast">Ready</div>
-
 <script>
-const menu = document.getElementById("menu");
-const menuBtn = document.getElementById("menuBtn");
-const closeBtn = document.getElementById("closeBtn");
-const yt = document.getElementById("yt");
-const stage = document.getElementById("stage");
-const adBypass = document.getElementById("adBypass");
-const adBadge = document.getElementById("adBadge");
-const qBadge = document.getElementById("qBadge");
-const pcMode = document.getElementById("pcMode");
-const focusMode = document.getElementById("focusMode");
-const showStats = document.getElementById("showStats");
-const stats = document.getElementById("stats");
-const adsCountEl = document.getElementById("adsCount");
-const toastEl = document.getElementById("toast");
-
-let adsBlocked = 0;
-let currentQuality = "4K";
-let sleepTimer = null;
-
-function toast(msg) {
-  toastEl.textContent = msg;
-  toastEl.classList.add("show");
-  clearTimeout(toast._t);
-  toast._t = setTimeout(() => toastEl.classList.remove("show"), 1600);
-}
-
-menuBtn.onclick = () => menu.classList.toggle("open");
-closeBtn.onclick = () => menu.classList.remove("open");
-
-adBypass.onchange = () => {
-  adBadge.textContent = adBypass.checked ? "Ad Bypass ON" : "Ad Bypass OFF";
-  adBadge.classList.toggle("ok", adBypass.checked);
-  toast(adBypass.checked ? "Ad Bypass enabled" : "Ad Bypass disabled");
-};
-
-pcMode.onchange = () => {
-  stage.classList.toggle("pc", pcMode.checked);
-  toast(pcMode.checked ? "PC Mode (880px)" : "Full Width Mode");
-};
-
-focusMode.onchange = () => {
-  stage.classList.toggle("focus", focusMode.checked);
-  toast(focusMode.checked ? "Focus Mode ON" : "Focus Mode OFF");
-};
-
-showStats.onchange = () => {
-  stats.classList.toggle("show", showStats.checked);
-};
-
-document.querySelectorAll("#qualityChips .chip").forEach(btn => {
-  btn.onclick = () => {
-    document.querySelectorAll("#qualityChips .chip").forEach(b => b.classList.remove("on"));
-    btn.classList.add("on");
-    currentQuality = btn.dataset.q;
-    qBadge.textContent = currentQuality;
-    stats.innerHTML = `FPS: 60 | Q: ${currentQuality} | Ads Blocked: <span id="adsCount">${adsBlocked}</span>`;
-    toast(`Quality target: ${currentQuality}`);
-  };
-});
-
-function getVideo() {
-  try {
-    return yt.contentDocument ? yt.contentDocument.querySelector("video") : null;
-  } catch (e) {
-    return null;
-  }
-}
-
-function seek(s) {
-  const v = getVideo();
-  if (v) { v.currentTime = Math.max(0, v.currentTime + s); toast(`Seek ${s > 0 ? "+" : ""}${s}s`); }
-  else { toast("Open a video first"); }
-}
-
-function toggleLoop() {
-  const v = getVideo();
-  if (v) {
-    v.loop = !v.loop;
-    document.getElementById("loopBtn").classList.toggle("on", v.loop);
-    toast(v.loop ? "Loop ON" : "Loop OFF");
-  }
-}
-
-function toggleMute() {
-  const v = getVideo();
-  if (v) {
-    v.muted = !v.muted;
-    document.getElementById("muteBtn").classList.toggle("on", v.muted);
-    toast(v.muted ? "Muted" : "Unmuted");
-  }
-}
-
-function setSpeed(r) {
-  const v = getVideo();
-  if (v) { v.playbackRate = r; toast(`Speed ${r}x`); }
-  else { toast(`Speed preset: ${r}x`); }
-}
-
-function setSleep(mins) {
-  clearTimeout(sleepTimer);
-  sleepTimer = setTimeout(() => {
-    const v = getVideo();
-    if (v) v.pause();
-    toast("Sleep timer paused video");
-  }, mins * 60000);
-  toast(`Sleep timer set: ${mins}m`);
-}
-
-function reloadYT() {
-  yt.src = "https://www.youtube.com/";
-  toast("Reloading YouTube...");
-}
-
-setInterval(() => {
-  if (!adBypass.checked) return;
-  try {
-    const doc = yt.contentDocument;
-    if (!doc) return;
-    const adNodes = doc.querySelectorAll(".ytp-ad-skip-button,.ytp-ad-skip-button-modern,.video-ads,ytd-ad-slot-renderer,.ytp-ad-overlay-container");
-    if (adNodes.length > 0) {
-      adNodes.forEach(el => {
-        if (el.click && el.className.includes("skip")) el.click();
-        else el.remove();
-      });
-      adsBlocked += 1;
-      const el = document.getElementById("adsCount");
-      if (el) el.textContent = adsBlocked;
-    }
-    const v = doc.querySelector("video");
-    if (v && doc.querySelector(".ad-showing") && isFinite(v.duration) && v.duration > 0) {
-      v.currentTime = v.duration;
-      adsBlocked += 1;
-      const el = document.getElementById("adsCount");
-      if (el) el.textContent = adsBlocked;
-    }
-  } catch (e) {}
-}, 800);
+const menu=document.getElementById("menu"),menuBtn=document.getElementById("menuBtn"),yt=document.getElementById("yt"),stage=document.getElementById("stage"),adBypass=document.getElementById("adBypass"),adBadge=document.getElementById("adBadge"),qBadge=document.getElementById("qBadge"),pcMode=document.getElementById("pcMode");
+menuBtn.onclick=()=>menu.classList.toggle("open");
+pcMode.onchange=()=>stage.classList.toggle("pc",pcMode.checked);
+adBypass.onchange=()=>{adBadge.textContent=adBypass.checked?"Ad Bypass ON":"Ad Bypass OFF";adBadge.classList.toggle("ok",adBypass.checked)};
+document.querySelectorAll("#qChips .chip").forEach(b=>b.onclick=()=>{document.querySelectorAll("#qChips .chip").forEach(x=>x.classList.remove("on"));b.classList.add("on");qBadge.textContent=b.dataset.q});
+function vid(){try{return yt.contentDocument?yt.contentDocument.querySelector("video"):null}catch(e){return null}}
+function seek(s){const v=vid();if(v)v.currentTime=Math.max(0,v.currentTime+s)}
+function toggleLoop(){const v=vid();if(v){v.loop=!v.loop;document.getElementById("loopBtn").classList.toggle("on",v.loop)}}
+function toggleMute(){const v=vid();if(v){v.muted=!v.muted;document.getElementById("muteBtn").classList.toggle("on",v.muted)}}
+function setSpeed(r){const v=vid();if(v)v.playbackRate=r}
+function reloadYT(){yt.src="https://www.youtube.com/"}
+setInterval(()=>{if(!adBypass.checked)return;try{const d=yt.contentDocument;if(!d)return;d.querySelectorAll(".ytp-ad-skip-button,.ytp-ad-skip-button-modern,.video-ads,ytd-ad-slot-renderer").forEach(e=>e.remove());const v=d.querySelector("video");if(v&&d.querySelector(".ad-showing")&&isFinite(v.duration)&&v.duration>0)v.currentTime=v.duration}catch(e){}},800);
 </script>
 </body>
 </html>
 HTML
           fi
 
-          # Pack uncompressed asset bundle inside Payload/YouTubeFastPC.app/Assets/ (~15.5 MB IPA)
           python3 - <<'PY'
 import os, hashlib
 d = "Payload/YouTubeFastPC.app/Assets"
@@ -692,8 +349,8 @@ PY
           fi
           ls -lh "$IPA"
           if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release edit "$TAG" --title "YouTube Fast PC Plus $TAG" --notes "v10.3.0-plus (iOS 13+ & iPadOS, Ad Bypass ON, 4K/1440p/1080p/720p Quality Lock, Smooth Engine, Mod Menu)" --latest
+            gh release edit "$TAG" --title "YouTube Fast PC Plus $TAG" --notes "v10.3.0-plus (iOS 13+ & iPadOS, Plus YouTube, Ad Bypass ON, 4K/1440p/1080p/720p, Mod Menu)" --latest
           else
-            gh release create "$TAG" --target "${{ github.sha }}" --title "YouTube Fast PC Plus $TAG" --notes "v10.3.0-plus (iOS 13+ & iPadOS, Ad Bypass ON, 4K/1440p/1080p/720p Quality Lock, Smooth Engine, Mod Menu)" --latest
+            gh release create "$TAG" --target "${{ github.sha }}" --title "YouTube Fast PC Plus $TAG" --notes "v10.3.0-plus (iOS 13+ & iPadOS, Plus YouTube, Ad Bypass ON, 4K/1440p/1080p/720p, Mod Menu)" --latest
           fi
           gh release upload "$TAG" "$IPA" --clobber
