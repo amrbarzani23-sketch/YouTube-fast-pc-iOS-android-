@@ -82,8 +82,8 @@ jobs:
       - uses: actions/checkout@v7
       - uses: actions/download-artifact@v8
         with:
-          name: YouTubeFastPC-Plus-v10.3.0-ipa
           path: artifacts
+          merge-multiple: true
       - name: Publish Release
         env:
           GH_TOKEN: ${{ github.token }}
@@ -91,9 +91,10 @@ jobs:
         run: |
           set -euo pipefail
           TAG="${TAG:-v10.3.0}"
-          IPA="artifacts/YouTubeFastPC-Plus-v10.3.0.ipa"
-          if [ ! -s "$IPA" ]; then
+          IPA=$(find artifacts -type f -name "*.ipa" | head -n 1 || true)
+          if [ -z "$IPA" ] || [ ! -s "$IPA" ]; then
             echo "Missing or empty IPA artifact."
+            ls -la artifacts || true
             exit 1
           fi
           ls -lh "$IPA"
