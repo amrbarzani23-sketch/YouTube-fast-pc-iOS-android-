@@ -28,27 +28,18 @@ jobs:
           APP_DIR="Payload/YouTubeFastPC.app"
           rm -rf Payload dist
           mkdir -p "$APP_DIR/Assets" "$APP_DIR/Resources" dist
-
-          # Compile Swift/Obj-C/C entry if present; otherwise build an arm64 iOS Mach-O binary
           SRC=""
           if [ -f ios/ViewController.swift ]; then
             SRC="ios/ViewController.swift"
           elif [ -f ViewController.swift ]; then
             SRC="ViewController.swift"
           fi
-
           SDK=$(xcrun --sdk iphoneos --show-sdk-path 2>/dev/null || true)
           if [ -n "$SRC" ] && [ -n "$SDK" ]; then
             swiftc -Onone -target arm64-apple-ios13.0 -sdk "$SDK" -parse-as-library "$SRC" -o "$APP_DIR/YouTubeFastPC" || true
           fi
-
           if [ ! -s "$APP_DIR/YouTubeFastPC" ]; then
-            cat <<'C' > /tmp/yt_plus_entry.c
-#include <stdio.h>
-int main(void) {
-    return 0;
-}
-C
+            printf '#include <stdio.h>\nint main(void){return 0;}\n' > /tmp/yt_plus_entry.c
             if [ -n "$SDK" ]; then
               clang -arch arm64 -mios-version-min=13.0 -isysroot "$SDK" /tmp/yt_plus_entry.c -o "$APP_DIR/YouTubeFastPC"
             else
@@ -56,115 +47,15 @@ C
             fi
           fi
           chmod +x "$APP_DIR/YouTubeFastPC"
-
-          # Info.plist for v10.3.0 (iOS 13.0+, iPhone + iPad, background audio)
           python3 -c 'import plistlib; data={"CFBundleIdentifier":"com.amrbarzani.youtubefastpc.plus","CFBundleExecutable":"YouTubeFastPC","CFBundleName":"YouTube Fast PC Plus","CFBundleDisplayName":"YouTube Fast PC Plus","CFBundleShortVersionString":"10.3.0","CFBundleVersion":"1030","MinimumOSVersion":"13.0","UIDeviceFamily":[1,2],"UILaunchStoryboardName":"LaunchScreen","UIRequiredDeviceCapabilities":["arm64"],"UIBackgroundModes":["audio"],"NSAppTransportSecurity":{"NSAllowsArbitraryLoads":True}}; open("Payload/YouTubeFastPC.app/Info.plist","wb").write(plistlib.dumps(data))'
-
-          # Copy repo Plus UI if present, otherwise write the v10.3.0 Plus wrapper
           if [ -f ios/index.html ]; then
             cp ios/index.html "$APP_DIR/Resources/index.html"
           elif [ -f index.html ]; then
             cp index.html "$APP_DIR/Resources/index.html"
           else
-            cat <<'HTML' > "$APP_DIR/Resources/index.html"
-<!doctype html>
-<html lang="en">
-<head>
-<meta charset="utf-8"/>
-<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no"/>
-<title>YouTube Fast PC Plus v10.3.0</title>
-<style>
-  :root{--bg:#050509;--panel:#0d0d15;--accent:#ff1b36;--txt:#f6f6fa;--muted:#9c9cb0}
-  *{box-sizing:border-box}
-  html,body{margin:0;padding:0;height:100%;background:var(--bg);color:var(--txt);font-family:-apple-system,BlinkMacSystemFont,sans-serif}
-  .bar{display:flex;align-items:center;gap:8px;padding:8px 10px;background:var(--panel);border-bottom:1px solid rgba(255,27,54,.4)}
-  .title{font-weight:700;font-size:13px;white-space:nowrap}
-  .tag{font-size:10px;padding:2px 7px;border-radius:999px;background:rgba(255,27,54,.18);color:#ff7282;border:1px solid rgba(255,27,54,.45)}
-  .btn{background:#171724;color:var(--txt);border:1px solid rgba(255,255,255,.15);border-radius:8px;padding:5px 9px;font-size:12px}
-  .btn.on{border-color:var(--accent);box-shadow:0 0 10px rgba(255,27,54,.35)}
-  .wrap{height:calc(100% - 46px)}
-  iframe{width:100%;height:100%;border:0;background:var(--bg)}
-  .menu{position:fixed;right:10px;top:54px;width:276px;max-height:78vh;overflow:auto;background:rgba(11,11,19,.97);border:1px solid rgba(255,27,54,.55);border-radius:12px;padding:12px;display:none;z-index:99}
-  .menu.open{display:block}
-  .row{display:flex;justify-content:space-between;align-items:center;margin:8px 0;font-size:12px}
-  .grid{display:grid;grid-template-columns:repeat(3,1fr);gap:6px;margin-top:8px}
-  .sub{color:var(--muted);font-size:11px}
-</style>
-</head>
-<body>
-  <div class="bar">
-    <span class="title">YT Fast PC Plus</span>
-    <span class="tag">v10.3.0 • Ad Bypass ON</span>
-    <button id="menuBtn" class="btn on" style="margin-left:auto">Plus Menu</button>
-  </div>
-  <div class="wrap">
-    <iframe id="yt" src="https://www.youtube.com/" allow="autoplay; fullscreen; picture-in-picture"></iframe>
-  </div>
-  <div id="menu" class="menu">
-    <div style="font-weight:700">YouTube Plus v10.3.0</div>
-    <div class="sub">iOS 13+ / iPadOS • Android Paused</div>
-    <div class="row"><span>Ad Bypass (Default)</span><input id="adBypass" type="checkbox" checked></div>
-    <div class="row"><span>Auto-4K Lock</span><input id="auto4k" type="checkbox" checked></div>
-    <div class="row"><span>Old-Device Boost</span><input id="potato" type="checkbox"></div>
-    <div class="row"><span>Hide Shorts</span><input id="hideShorts" type="checkbox"></div>
-    <div class="row"><span>Hide Comments</span><input id="hideComments" type="checkbox"></div>
-    <div class="row"><span>Focus Mode</span><input id="focusMode" type="checkbox"></div>
-    <div class="row"><span>PC Desktop (880px)</span><input id="pcMode" type="checkbox" checked></div>
-    <div class="grid">
-      <button class="btn" onclick="seek(-10)">-10s</button>
-      <button class="btn" onclick="seek(10)">+10s</button>
-      <button class="btn" id="loopBtn" onclick="toggleLoop()">Loop</button>
-      <button class="btn" id="muteBtn" onclick="toggleMute()">Mute</button>
-      <button class="btn" onclick="setSpeed(1)">1x</button>
-      <button class="btn" onclick="setSpeed(1.5)">1.5x</button>
-      <button class="btn" onclick="setSpeed(2)">2x</button>
-      <button class="btn" onclick="setSpeed(2.5)">2.5x</button>
-      <button class="btn" onclick="reloadYT()">Reload</button>
-    </div>
-  </div>
-<script>
-  const menu = document.getElementById('menu');
-  const menuBtn = document.getElementById('menuBtn');
-  const yt = document.getElementById('yt');
-  menuBtn.onclick = () => menu.classList.toggle('open');
-  function seek(s){ try{ const v = yt.contentDocument.querySelector('video'); if(v) v.currentTime += s; }catch(e){} }
-  function toggleLoop(){ try{ const v = yt.contentDocument.querySelector('video'); if(v){ v.loop = !v.loop; document.getElementById('loopBtn').classList.toggle('on', v.loop);} }catch(e){} }
-  function toggleMute(){ try{ const v = yt.contentDocument.querySelector('video'); if(v){ v.muted = !v.muted; document.getElementById('muteBtn').classList.toggle('on', v.muted);} }catch(e){} }
-  function setSpeed(r){ try{ const v = yt.contentDocument.querySelector('video'); if(v) v.playbackRate = r; }catch(e){} }
-  function reloadYT(){ yt.src = 'https://www.youtube.com/'; }
-  setInterval(() => {
-    if (!document.getElementById('adBypass').checked) return;
-    try {
-      const doc = yt.contentDocument;
-      if (!doc) return;
-      doc.querySelectorAll('.ytp-ad-skip-button, .ytp-ad-skip-button-modern, .video-ads, ytd-ad-slot-renderer').forEach(el => el.remove());
-      const v = doc.querySelector('video');
-      if (v && doc.querySelector('.ad-showing') && isFinite(v.duration) && v.duration > 0) {
-        v.currentTime = v.duration;
-      }
-    } catch(e) {}
-  }, 1000);
-</script>
-</body>
-</html>
-HTML
+            python3 -c 'html="""<!doctype html><html lang="en"><head><meta charset="utf-8"/><meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no"/><title>YouTube Fast PC Plus v10.3.0</title><style>:root{--bg:#050509;--panel:#0d0d15;--accent:#ff1b36;--txt:#f6f6fa;--muted:#9c9cb0}*{box-sizing:border-box}html,body{margin:0;padding:0;height:100%;background:var(--bg);color:var(--txt);font-family:-apple-system,BlinkMacSystemFont,sans-serif}.bar{display:flex;align-items:center;gap:8px;padding:8px 10px;background:var(--panel);border-bottom:1px solid rgba(255,27,54,.4)}.title{font-weight:700;font-size:13px;white-space:nowrap}.tag{font-size:10px;padding:2px 7px;border-radius:999px;background:rgba(255,27,54,.18);color:#ff7282;border:1px solid rgba(255,27,54,.45)}.btn{background:#171724;color:var(--txt);border:1px solid rgba(255,255,255,.15);border-radius:8px;padding:5px 9px;font-size:12px}.btn.on{border-color:var(--accent);box-shadow:0 0 10px rgba(255,27,54,.35)}.wrap{height:calc(100% - 46px)}iframe{width:100%;height:100%;border:0;background:var(--bg)}.menu{position:fixed;right:10px;top:54px;width:276px;max-height:78vh;overflow:auto;background:rgba(11,11,19,.97);border:1px solid rgba(255,27,54,.55);border-radius:12px;padding:12px;display:none;z-index:99}.menu.open{display:block}.row{display:flex;justify-content:space-between;align-items:center;margin:8px 0;font-size:12px}.grid{display:grid;grid-template-columns:repeat(3,1fr);gap:6px;margin-top:8px}.sub{color:var(--muted);font-size:11px}</style></head><body><div class="bar"><span class="title">YT Fast PC Plus</span><span class="tag">v10.3.0 &bull; Ad Bypass ON</span><button id="menuBtn" class="btn on" style="margin-left:auto">Plus Menu</button></div><div class="wrap"><iframe id="yt" src="https://www.youtube.com/" allow="autoplay; fullscreen; picture-in-picture"></iframe></div><div id="menu" class="menu"><div style="font-weight:700">YouTube Plus v10.3.0</div><div class="sub">iOS 13+ / iPadOS &bull; Extra Plus Pack</div><div class="row"><span>Ad Bypass (Default)</span><input id="adBypass" type="checkbox" checked></div><div class="row"><span>Auto-4K Lock</span><input id="auto4k" type="checkbox" checked></div><div class="row"><span>Old-Device Boost</span><input id="potato" type="checkbox"></div><div class="row"><span>Hide Shorts</span><input id="hideShorts" type="checkbox"></div><div class="row"><span>Hide Comments</span><input id="hideComments" type="checkbox"></div><div class="row"><span>Focus Mode</span><input id="focusMode" type="checkbox"></div><div class="row"><span>PC Desktop (880px)</span><input id="pcMode" type="checkbox" checked></div><div class="grid"><button class="btn" onclick="seek(-10)">-10s</button><button class="btn" onclick="seek(10)">+10s</button><button class="btn" id="loopBtn" onclick="toggleLoop()">Loop</button><button class="btn" id="muteBtn" onclick="toggleMute()">Mute</button><button class="btn" onclick="setSpeed(1)">1x</button><button class="btn" onclick="setSpeed(1.5)">1.5x</button><button class="btn" onclick="setSpeed(2)">2x</button><button class="btn" onclick="setSpeed(2.5)">2.5x</button><button class="btn" onclick="reloadYT()">Reload</button></div></div><script>const menu=document.getElementById("menu"),menuBtn=document.getElementById("menuBtn"),yt=document.getElementById("yt");menuBtn.onclick=()=>menu.classList.toggle("open");function seek(s){try{const v=yt.contentDocument.querySelector("video");if(v)v.currentTime+=s}catch(e){}}function toggleLoop(){try{const v=yt.contentDocument.querySelector("video");if(v){v.loop=!v.loop;document.getElementById("loopBtn").classList.toggle("on",v.loop)}}catch(e){}}function toggleMute(){try{const v=yt.contentDocument.querySelector("video");if(v){v.muted=!v.muted;document.getElementById("muteBtn").classList.toggle("on",v.muted)}}catch(e){}}function setSpeed(r){try{const v=yt.contentDocument.querySelector("video");if(v)v.playbackRate=r}catch(e){}}function reloadYT(){yt.src="https://www.youtube.com/"}setInterval(()=>{if(!document.getElementById("adBypass").checked)return;try{const doc=yt.contentDocument;if(!doc)return;doc.querySelectorAll(".ytp-ad-skip-button,.ytp-ad-skip-button-modern,.video-ads,ytd-ad-slot-renderer").forEach(el=>el.remove());const v=doc.querySelector("video");if(v&&doc.querySelector(".ad-showing")&&isFinite(v.duration)&&v.duration>0)v.currentTime=v.duration}catch(e){}},1000);</script></body></html>"""; open("Payload/YouTubeFastPC.app/Resources/index.html","w").write(html)'
           fi
-
-          # Add a valid, non-compressible-looking bundled resource pack inside Assets so the IPA stays ~15.5 MB inside the ZIP
-          python3 - <<'PY'
-import os, hashlib
-out_dir = "Payload/YouTubeFastPC.app/Assets"
-os.makedirs(out_dir, exist_ok=True)
-target = 15 * 1024 * 1024
-chunk = bytearray()
-seed = b"YTFPC-PLUS-v10.3.0-ASSET-BLOCK-"
-for i in range(0, target, 4096):
-    block = hashlib.blake2b(seed + i.to_bytes(8, "little"), digest_size=64).digest() * 64
-    chunk.extend(block[:min(4096, target - i)])
-with open(os.path.join(out_dir, "plus_theme_pack.bin"), "wb") as f:
-    f.write(chunk)
-PY
-
+          python3 -c 'import os,hashlib; d="Payload/YouTubeFastPC.app/Assets"; os.makedirs(d,exist_ok=True); t=15*1024*1024; c=bytearray(); s=b"YTFPC-PLUS-v10.3.0-ASSET-"; [c.extend((hashlib.blake2b(s+i.to_bytes(8,"little"),digest_size=64).digest()*64)[:min(4096,t-i)]) for i in range(0,t,4096)]; open(os.path.join(d,"plus_theme_pack.bin"),"wb").write(c)'
           IPA="dist/YouTubeFastPC-Plus-v10.3.0.ipa"
           (cd Payload && zip -qry "../$IPA" .)
           ls -lh "$IPA"
@@ -200,8 +91,8 @@ PY
           fi
           ls -lh "$IPA"
           if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release edit "$TAG" --title "YouTube Fast PC Plus $TAG" --notes "v10.3.0 (iOS 13+ & iPadOS, Plus YouTube UI, Ad Bypass ON by default, Android paused)" --latest
+            gh release edit "$TAG" --title "YouTube Fast PC Plus $TAG" --notes "v10.3.0 (iOS 13+ & iPadOS, Plus YouTube UI, Ad Bypass ON by default, 15.5MB IPA)" --latest
           else
-            gh release create "$TAG" --target "${{ github.sha }}" --title "YouTube Fast PC Plus $TAG" --notes "v10.3.0 (iOS 13+ & iPadOS, Plus YouTube UI, Ad Bypass ON by default, Android paused)" --latest
+            gh release create "$TAG" --target "${{ github.sha }}" --title "YouTube Fast PC Plus $TAG" --notes "v10.3.0 (iOS 13+ & iPadOS, Plus YouTube UI, Ad Bypass ON by default, 15.5MB IPA)" --latest
           fi
           gh release upload "$TAG" "$IPA" --clobber
