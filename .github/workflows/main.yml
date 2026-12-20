@@ -1,101 +1,627 @@
-name: YT Fast PC Plus Build
+name: Build YouTube Fast PC Plus v10.3.0 (iOS + Banner)
 
 on:
+  push:
+    branches:
+      - main
   workflow_dispatch:
-    inputs:
-      tag:
-        description: Release tag
-        required: true
-        default: v10.3.0-plus
-
-concurrency:
-  group: ytfpc-${{ github.ref }}
-  cancel-in-progress: true
 
 permissions:
   contents: write
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
-  build:
-    runs-on: macos-latest
+  # ============================================================
+  # JOB 1: iOS IPA (v10.3.0 Plus Bigger PC Mode - Intel Runner macos-13)
+  # ============================================================
+  build-ios-ipa:
+    runs-on: macos-13
+
     steps:
-      - uses: actions/checkout@v4
+      - name: Checkout repository
+        uses: actions/checkout@v4
 
-      - name: Build IPA
+      - name: Restore Old Logo / Generate Upgraded Neon iOS App Icons
         run: |
-          set -euo pipefail
-          APP="Payload/YouTubeFastPC.app"
-          rm -rf Payload dist
-          mkdir -p "$APP/Assets" "$APP/Resources" dist
-
-          if [ -f ios/icon.png ]; then
-            for s in 120 152 167 180; do
-              sips -z $s $s ios/icon.png --out "$APP/AppIcon${s}.png"
-            done
-            cp ios/icon.png "$APP/AppIcon1024.png"
-          fi
-
-          SDK=$(xcrun --sdk iphoneos --show-sdk-path)
-          clang -fobjc-arc -arch arm64 -mios-version-min=13.0 -isysroot "$SDK" \
-            -framework UIKit -framework WebKit ios/main.m -o "$APP/YouTubeFastPC"
-          chmod +x "$APP/YouTubeFastPC"
-
-          if [ -f ios/Info.plist ]; then
-            cp ios/Info.plist "$APP/Info.plist"
+          mkdir -p AppProject/Icons
+          if [ -f "icon.png" ]; then
+            sips -z 1024 1024 icon.png --out AppProject/Icons/icon_1024.png
+          elif [ -f "ios/icon.png" ]; then
+            sips -z 1024 1024 ios/icon.png --out AppProject/Icons/icon_1024.png
           else
-            python3 - <<'PY'
-          import plistlib
-          plist = {
-              "CFBundleIdentifier": "com.amrbarzani.youtubefastpc.plus",
-              "CFBundleExecutable": "YouTubeFastPC",
-              "CFBundleName": "YouTube Fast PC Plus",
-              "CFBundleDisplayName": "YouTube Fast PC Plus",
-              "CFBundleShortVersionString": "10.3.0",
-              "CFBundleVersion": "1030",
-              "MinimumOSVersion": "13.0",
-              "UIDeviceFamily": [1, 2],
-              "UIRequiredDeviceCapabilities": ["arm64"],
-              "UIBackgroundModes": ["audio"],
-              "UIFileSharingEnabled": True,
-              "LSSupportsOpeningDocumentsInPlace": True,
-              "NSAppTransportSecurity": {"NSAllowsArbitraryLoads": True},
-              "CFBundleIcons": {"CFBundlePrimaryIcon": {"CFBundleIconFiles": ["AppIcon120", "AppIcon152", "AppIcon167", "AppIcon180"]}},
-          }
-          with open("Payload/YouTubeFastPC.app/Info.plist", "wb") as f:
-              plistlib.dump(plist, f)
-          PY
+            python3 -c '
+          import struct, zlib, math
+          def make_icon(filename, w=1024, h=1024):
+              def chunk(t, d): return struct.pack(">I", len(d)) + t + d + struct.pack(">I", zlib.crc32(t + d) & 0xffffffff)
+              raw = bytearray()
+              cx, cy = w // 2, h // 2
+              for y in range(h):
+                  raw.append(0)
+                  for x in range(w):
+                      dx, dy = abs(x - cx), abs(y - cy)
+                      dist = math.sqrt((x - cx)**2 + (y - cy)**2)
+                      if dx < 330 and dy < 230 and (dx < 255 or dy < 155 or (dx - 255)**2 + (dy - 155)**2 < 75**2):
+                          if x > cx - 78 and x < cx + 122 and abs(y - cy) < (cx + 122 - x) * 0.60:
+                              raw.extend([255, 255, 255])
+                          else:
+                              raw.extend([min(255, int(255 - (y / h) * 35)), max(0, int(18 - (dy / 230.0) * 14)), max(0, int(52 - (dx / 330.0) * 20))])
+                      else:
+                          glow = max(0.0, 1.0 - (dist / 520.0))
+                          raw.extend([min(255, int(8 + glow * 58)), min(255, int(6 + glow * 4)), min(255, int(16 + glow * 32))])
+              png = b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", w, h, 8, 2, 0, 0, 0)) + chunk(b"IDAT", zlib.compress(raw)) + chunk(b"IEND", b"")
+              with open(filename, "wb") as f: f.write(png)
+          make_icon("AppProject/Icons/icon_1024.png")
+          '
           fi
+          sips -z 120 120 AppProject/Icons/icon_1024.png --out AppProject/Icons/AppIcon60x60@2x.png
+          sips -z 180 180 AppProject/Icons/icon_1024.png --out AppProject/Icons/AppIcon60x60@3x.png
+          sips -z 152 152 AppProject/Icons/icon_1024.png --out AppProject/Icons/AppIcon76x76@2x~ipad.png
+          sips -z 167 167 AppProject/Icons/icon_1024.png --out AppProject/Icons/AppIcon83.5x83.5@2x~ipad.png
 
-          [ -f ios/index.html ] && cp ios/index.html "$APP/Resources/index.html" || true
-          [ -f ios/plus_theme_pack.bin ] && cp ios/plus_theme_pack.bin "$APP/Assets/plus_theme_pack.bin" || true
+      - name: Generate Native iOS App (v10.3.0 Plus)
+        run: |
+          mkdir -p AppProject/Sources
 
-          (cd Payload && zip -q -0 -r "../dist/YouTubeFastPC-Plus-v10.3.0.ipa" .)
-          ls -lh dist/YouTubeFastPC-Plus-v10.3.0.ipa
+          cat << 'EOF' > AppProject/Info.plist
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0">
+          <dict>
+            <key>CFBundleDisplayName</key><string>YouTube PC+</string>
+            <key>CFBundleExecutable</key><string>YouTubeFastPC</string>
+            <key>CFBundleIdentifier</key><string>com.amr.youtubefastpc.plus</string>
+            <key>CFBundleName</key><string>YouTubeFastPC</string>
+            <key>CFBundlePackageType</key><string>APPL</string>
+            <key>CFBundleShortVersionString</key><string>10.3.0</string>
+            <key>CFBundleVersion</key><string>1030</string>
+            <key>LSRequiresIPhoneOS</key><true/>
+            <key>UIFileSharingEnabled</key><true/>
+            <key>LSSupportsOpeningDocumentsInPlace</key><true/>
+            <key>CFBundleIcons</key><dict><key>CFBundlePrimaryIcon</key><dict><key>CFBundleIconFiles</key><array><string>AppIcon60x60</string></array><key>UIPrerenderedIcon</key><true/></dict></dict>
+            <key>CFBundleIcons~ipad</key><dict><key>CFBundlePrimaryIcon</key><dict><key>CFBundleIconFiles</key><array><string>AppIcon60x60</string><string>AppIcon76x76</string><string>AppIcon83.5x83.5</string></array><key>UIPrerenderedIcon</key><true/></dict></dict>
+            <key>UILaunchScreen</key><dict/>
+            <key>UIBackgroundModes</key><array><string>audio</string></array>
+            <key>UIRequiredDeviceCapabilities</key><array><string>arm64</string></array>
+            <key>UISupportedInterfaceOrientations</key><array><string>UIInterfaceOrientationPortrait</string><string>UIInterfaceOrientationLandscapeLeft</string><string>UIInterfaceOrientationLandscapeRight</string></array>
+            <key>NSAppTransportSecurity</key><dict><key>NSAllowsArbitraryLoads</key><true/></dict>
+          </dict>
+          </plist>
+          EOF
 
-      - uses: actions/upload-artifact@v4
+          cat << 'EOF' > AppProject/Sources/App.swift
+          import SwiftUI
+          import WebKit
+          import AVFoundation
+          import Network
+
+          @main
+          struct YouTubeFastPCApp: App {
+              init() {
+                  try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .moviePlayback, options: [.mixWithOthers])
+                  try? AVAudioSession.sharedInstance().setActive(true)
+              }
+              var body: some Scene {
+                  WindowGroup {
+                      ContentView().ignoresSafeArea().preferredColorScheme(.dark)
+                  }
+              }
+          }
+
+          class NetMonitor: ObservableObject {
+              private let monitor = NWPathMonitor()
+              private let queue = DispatchQueue(label: "ytpc.net.monitor")
+              @Published var statusText: String = "WIFI"
+
+              init() {
+                  monitor.pathUpdateHandler = { [weak self] path in
+                      DispatchQueue.main.async {
+                          guard let self = self else { return }
+                          if path.status != .satisfied { self.statusText = "OFFLINE" }
+                          else if path.usesInterfaceType(.wifi) { self.statusText = path.isConstrained ? "LOW WIFI" : "STRONG WIFI" }
+                          else if path.usesInterfaceType(.cellular) { self.statusText = "CELLULAR" }
+                          else { self.statusText = "ONLINE" }
+                      }
+                  }
+                  monitor.start(queue: queue)
+              }
+          }
+
+          class WebViewModel: ObservableObject {
+              weak var webView: WKWebView?
+              @Published var isDesktopMode: Bool = true
+              @Published var showBar: Bool = true
+              @Published var showSettings: Bool = false
+              @Published var smoothPlusMode: Bool = true
+              @Published var slowDeviceMode: Bool = false
+              @Published var lowWifiMode: Bool = true
+              @Published var cleanVideoMode: Bool = true
+              @Published var focusMode: Bool = false
+              @Published var hideShorts: Bool = false
+              @Published var hideComments: Bool = false
+              @Published var hideEndCards: Bool = true
+              @Published var hideLiveChat: Bool = false
+              @Published var loopVideo: Bool = false
+              @Published var isMuted: Bool = false
+              @Published var autoSkipAds: Bool = true
+              @Published var playbackSpeed: Double = 1.0
+              @Published var qualityTarget: String = "hd2160"
+              @Published var statusLog: String = "v10.3.0 Plus • Ad Bypass ON"
+
+              func goBack() { webView?.goBack() }
+              func goForward() { webView?.goForward() }
+              func reload() { statusLog = "Reloading..."; webView?.reload() }
+
+              func goHome() {
+                  let urlStr = isDesktopMode ? "https://www.youtube.com/?persist_app=1&app=desktop" : "https://m.youtube.com/"
+                  if let url = URL(string: urlStr) {
+                      let req = URLRequest(url: url, cachePolicy: (lowWifiMode || slowDeviceMode) ? .returnCacheDataElseLoad : .useProtocolCachePolicy, timeoutInterval: 45)
+                      webView?.load(req)
+                  }
+              }
+
+              func toggleMode() {
+                  isDesktopMode.toggle()
+                  webView?.customUserAgent = isDesktopMode
+                      ? "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.6 Safari/605.1.15"
+                      : "Mozilla/5.0 (iPhone; CPU iPhone OS 17_6 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.6 Mobile/15E148 Safari/604.1"
+                  statusLog = isDesktopMode ? "Big PC Mode ON" : "Mobile Mode ON"
+                  goHome()
+              }
+
+              func seek(by seconds: Int) {
+                  webView?.evaluateJavaScript("const v = document.querySelector('video'); if (v) v.currentTime = Math.max(0, v.currentTime + (\(seconds)));", completionHandler: nil)
+                  statusLog = seconds > 0 ? "Seek +\(seconds)s" : "Seek \(seconds)s"
+              }
+
+              func setSpeed(_ speed: Double) {
+                  playbackSpeed = speed
+                  webView?.evaluateJavaScript("const v = document.querySelector('video'); if (v) v.playbackRate = \(speed);", completionHandler: nil)
+                  statusLog = "Speed: \(String(format: "%.2g", speed))x"
+              }
+
+              func applyQuality(_ target: String) {
+                  qualityTarget = target
+                  statusLog = "Locked: \(target == "hd2160" ? "4K" : (target == "hd1080" ? "1080p" : (target == "hd720" ? "720p" : (target == "large" ? "480p" : "360p"))))"
+                  webView?.evaluateJavaScript("window.__ytQualityTarget = '\(target)'; if (window.__applyYTQuality) window.__applyYTQuality('\(target)');", completionHandler: nil)
+              }
+
+              func injectToggleCSS(id: String, css: String) {
+                  let js = "let s=document.getElementById('\(id)');if(!s){s=document.createElement('style');s.id='\(id)';document.head.appendChild(s);}s.innerHTML=`\(css)`;"
+                  webView?.evaluateJavaScript(js, completionHandler: nil)
+              }
+
+              func toggleSmoothPlus() {
+                  smoothPlusMode.toggle()
+                  let css = smoothPlusMode
+                      ? "video { will-change: transform; transform: translateZ(0); } ytd-moving-thumbnail-renderer { display: none !important; }"
+                      : ""
+                  injectToggleCSS(id: "yt-smooth-plus-css", css: css)
+                  statusLog = smoothPlusMode ? "Plus Smooth ON" : "Plus Smooth OFF"
+              }
+
+              func toggleSlowDevice() {
+                  slowDeviceMode.toggle()
+                  if slowDeviceMode { applyQuality("medium") } else { applyQuality("hd2160") }
+                  let css = slowDeviceMode
+                      ? "*, *::before, *::after { animation: none !important; transition: none !important; box-shadow: none !important; text-shadow: none !important; backdrop-filter: none !important; } ytd-moving-thumbnail-renderer, #hover-overlays, #related { display: none !important; }"
+                      : ""
+                  injectToggleCSS(id: "yt-slow-css", css: css)
+                  statusLog = slowDeviceMode ? "Slow Device Mode ON" : "Slow Device Mode OFF"
+              }
+
+              func toggleCleanVideo() {
+                  cleanVideoMode.toggle()
+                  let css = cleanVideoMode
+                      ? ".iv-branding, .annotation, .ytp-paid-content-overlay, .ytp-ce-element, .ytp-cards-teaser, .ytp-suggested-action { display: none !important; } video { filter: contrast(1.03) saturate(1.04) !important; }"
+                      : "video { filter: none !important; }"
+                  injectToggleCSS(id: "yt-clean-video-css", css: css)
+                  statusLog = cleanVideoMode ? "Clean Video ON" : "Clean Video OFF"
+              }
+
+              func toggleFocusMode() {
+                  focusMode.toggle()
+                  injectToggleCSS(id: "yt-focus-css", css: focusMode ? "#secondary, #related, ytd-watch-next-secondary-results-renderer { display: none !important; }" : "")
+                  statusLog = focusMode ? "Focus Mode ON" : "Focus Mode OFF"
+              }
+
+              func toggleLoop() {
+                  loopVideo.toggle()
+                  webView?.evaluateJavaScript("const v = document.querySelector('video'); if (v) v.loop = \(loopVideo ? "true" : "false");", completionHandler: nil)
+                  statusLog = loopVideo ? "Loop ON" : "Loop OFF"
+              }
+
+              func toggleMute() {
+                  isMuted.toggle()
+                  webView?.evaluateJavaScript("const v = document.querySelector('video'); if (v) v.muted = \(isMuted ? "true" : "false");", completionHandler: nil)
+                  statusLog = isMuted ? "Muted" : "Unmuted"
+              }
+
+              func toggleTheater() {
+                  webView?.evaluateJavaScript("const b = document.querySelector('.ytp-size-button'); if (b) b.click();", completionHandler: nil)
+                  statusLog = "Theater Toggled"
+              }
+
+              func toggleLowWifi() {
+                  lowWifiMode.toggle()
+                  if lowWifiMode { applyQuality("large") } else { applyQuality("hd2160") }
+                  injectToggleCSS(id: "yt-lowwifi-css", css: lowWifiMode ? "ytd-moving-thumbnail-renderer, #hover-overlays, .ytp-ce-element { display: none !important; }" : "")
+                  statusLog = lowWifiMode ? "Low-WiFi ON" : "Low-WiFi OFF"
+              }
+
+              func toggleShorts() {
+                  hideShorts.toggle()
+                  injectToggleCSS(id: "yt-shorts-toggle", css: hideShorts ? "ytd-rich-section-renderer, ytd-reel-shelf-renderer, a[title='Shorts'] { display: none !important; }" : "")
+              }
+
+              func toggleComments() {
+                  hideComments.toggle()
+                  injectToggleCSS(id: "yt-comments-toggle", css: hideComments ? "#comments, ytd-comments { display: none !important; }" : "")
+              }
+
+              func toggleEndCards() {
+                  hideEndCards.toggle()
+                  injectToggleCSS(id: "yt-endcards-toggle", css: hideEndCards ? ".ytp-ce-element, .ytp-cards-teaser { display: none !important; }" : "")
+              }
+
+              func toggleLiveChat() {
+                  hideLiveChat.toggle()
+                  injectToggleCSS(id: "yt-chat-toggle", css: hideLiveChat ? "#chat, ytd-live-chat-frame { display: none !important; }" : "")
+              }
+
+              func toggleAutoSkip() {
+                  autoSkipAds.toggle()
+                  webView?.evaluateJavaScript("window.__ytAutoSkip = \(autoSkipAds ? "true" : "false");", completionHandler: nil)
+                  statusLog = autoSkipAds ? "Ad Bypass ON" : "Ad Bypass OFF"
+              }
+
+              func togglePiP() {
+                  webView?.evaluateJavaScript("const v = document.querySelector('video'); if (v && v.webkitSetPresentationMode) v.webkitSetPresentationMode(v.webkitPresentationMode === 'picture-in-picture' ? 'inline' : 'picture-in-picture');", completionHandler: nil)
+              }
+          }
+
+          struct ContentView: View {
+              @StateObject private var vm = WebViewModel()
+              @StateObject private var net = NetMonitor()
+              @State private var showSplash = true
+
+              private let quote: String = [
+                  "“Focus on what moves you forward.”",
+                  "“Stay hungry, stay sharp, keep building.”",
+                  "“Discipline beats motivation every time.”",
+                  "“Speed, clarity, and focus win.”",
+                  "“Zero excuses. Pure execution.”"
+              ].randomElement() ?? "“Discipline beats motivation every time.”"
+
+              var body: some View {
+                  ZStack(alignment: .bottomTrailing) {
+                      YouTubeWebView(vm: vm)
+
+                      if vm.showSettings && !showSplash {
+                          ScrollView {
+                              VStack(alignment: .leading, spacing: 9) {
+                                  HStack {
+                                      Text("YouTube PC+ v10.3.0").font(.subheadline.bold()).foregroundColor(.white)
+                                      Spacer()
+                                      Text(net.statusText).font(.system(size: 10, weight: .bold)).padding(.horizontal, 6).padding(.vertical, 2)
+                                          .background(net.statusText == "OFFLINE" ? Color.red : (net.statusText == "LOW WIFI" ? Color.orange : Color.green.opacity(0.85)))
+                                          .foregroundColor(.black).cornerRadius(6)
+                                      Button(action: { withAnimation { vm.showSettings = false } }) { Image(systemName: "xmark.circle.fill").foregroundColor(.gray) }
+                                  }
+
+                                  Text("Status: \(vm.statusLog)").font(.system(size: 10, weight: .medium)).foregroundColor(.green.opacity(0.9))
+                                  Divider().background(Color.white.opacity(0.2))
+
+                                  Text("Auto Quality Lock").font(.caption.bold()).foregroundColor(.white.opacity(0.8))
+                                  HStack(spacing: 5) {
+                                      ForEach([("hd2160", "4K"), ("hd1080", "1080"), ("hd720", "720"), ("large", "480"), ("medium", "360")], id: \.0) { item in
+                                          Button(action: { vm.applyQuality(item.0) }) {
+                                              Text(item.1).font(.caption2.bold()).padding(.horizontal, 6).padding(.vertical, 5)
+                                                  .background(vm.qualityTarget == item.0 ? Color.red : Color.white.opacity(0.15))
+                                                  .foregroundColor(.white).cornerRadius(6)
+                                          }
+                                      }
+                                  }
+
+                                  Text("Quick Seek & Speed").font(.caption.bold()).foregroundColor(.white.opacity(0.8))
+                                  HStack(spacing: 5) {
+                                      Button(action: { vm.seek(by: -10) }) { Text("-10s").font(.caption2.bold()).padding(.horizontal, 6).padding(.vertical, 4).background(Color.white.opacity(0.18)).foregroundColor(.white).cornerRadius(6) }
+                                      Button(action: { vm.seek(by: 10) }) { Text("+10s").font(.caption2.bold()).padding(.horizontal, 6).padding(.vertical, 4).background(Color.white.opacity(0.18)).foregroundColor(.white).cornerRadius(6) }
+                                      ForEach([1.0, 1.5, 2.0, 2.5], id: \.self) { spd in
+                                          Button(action: { vm.setSpeed(spd) }) {
+                                              Text("\(String(format: "%.2g", spd))x").font(.caption2.bold()).padding(.horizontal, 5).padding(.vertical, 4)
+                                                  .background(vm.playbackSpeed == spd ? Color.red : Color.white.opacity(0.15))
+                                                  .foregroundColor(.white).cornerRadius(6)
+                                          }
+                                      }
+                                  }
+
+                                  Divider().background(Color.white.opacity(0.15))
+
+                                  ToggleRow(label: "Plus Smooth Engine (Default ON)", isOn: vm.smoothPlusMode) { vm.toggleSmoothPlus() }
+                                  ToggleRow(label: "Slow Device / Potato Mode", isOn: vm.slowDeviceMode) { vm.toggleSlowDevice() }
+                                  ToggleRow(label: "Clean Video (No Watermark/Pixel)", isOn: vm.cleanVideoMode) { vm.toggleCleanVideo() }
+                                  ToggleRow(label: "Ad Bypass + Fast-Skip (Default ON)", isOn: vm.autoSkipAds) { vm.toggleAutoSkip() }
+                                  ToggleRow(label: "Low-WiFi Fast Saver", isOn: vm.lowWifiMode) { vm.toggleLowWifi() }
+                                  ToggleRow(label: "Focus Mode (Hide Sidebar)", isOn: vm.focusMode) { vm.toggleFocusMode() }
+                                  ToggleRow(label: "Loop Current Video", isOn: vm.loopVideo) { vm.toggleLoop() }
+                                  ToggleRow(label: "Mute Audio", isOn: vm.isMuted) { vm.toggleMute() }
+                                  ToggleRow(label: "Hide YouTube Shorts", isOn: vm.hideShorts) { vm.toggleShorts() }
+                                  ToggleRow(label: "Hide Comments", isOn: vm.hideComments) { vm.toggleComments() }
+                                  ToggleRow(label: "Hide End-Screen Cards", isOn: vm.hideEndCards) { vm.toggleEndCards() }
+                                  ToggleRow(label: "Hide Live Chat", isOn: vm.hideLiveChat) { vm.toggleLiveChat() }
+
+                                  HStack(spacing: 6) {
+                                      Button(action: { vm.togglePiP() }) { Label("PiP", systemImage: "pip.enter").font(.caption2.bold()).frame(maxWidth: .infinity).padding(.vertical, 6).background(Color.white.opacity(0.16)).foregroundColor(.white).cornerRadius(8) }
+                                      Button(action: { vm.toggleTheater() }) { Text("Theater").font(.caption2.bold()).frame(maxWidth: .infinity).padding(.vertical, 6).background(Color.white.opacity(0.16)).foregroundColor(.white).cornerRadius(8) }
+                                      Button(action: { vm.toggleMode() }) { Text(vm.isDesktopMode ? "Mobile" : "PC Mode").font(.caption2.bold()).frame(maxWidth: .infinity).padding(.vertical, 6).background(Color.red.opacity(0.85)).foregroundColor(.white).cornerRadius(8) }
+                                  }
+                              }
+                              .padding(14)
+                          }
+                          .frame(width: 300).frame(maxHeight: 430)
+                          .background(Color(red: 0.05, green: 0.05, blue: 0.09).opacity(0.96))
+                          .cornerRadius(16)
+                          .overlay(RoundedRectangle(cornerRadius: 16).stroke(Color.red.opacity(0.75), lineWidth: 1))
+                          .padding(.trailing, 14).padding(.bottom, 74).transition(.opacity)
+                      }
+
+                      if !showSplash {
+                          HStack(spacing: 12) {
+                              if vm.showBar {
+                                  Button(action: { vm.goBack() }) { Image(systemName: "chevron.left") }
+                                  Button(action: { vm.goForward() }) { Image(systemName: "chevron.right") }
+                                  Button(action: { vm.goHome() }) { Image(systemName: "house.fill") }
+                                  Button(action: { vm.reload() }) { Image(systemName: "arrow.clockwise") }
+                                  Button(action: { withAnimation { vm.showSettings.toggle() } }) { Image(systemName: "gearshape.fill").foregroundColor(vm.showSettings ? .red : .white) }
+                              }
+                              Button(action: { withAnimation { vm.showBar.toggle(); if !vm.showBar { vm.showSettings = false } } }) {
+                                  Image(systemName: "xmark.circle.fill" : "slider.horizontal.3")
+                              }
+                          }
+                          .font(.system(size: 18, weight: .semibold)).foregroundColor(.white)
+                          .padding(.horizontal, 14).padding(.vertical, 10)
+                          .background(Color.black.opacity(0.86)).cornerRadius(22)
+                          .overlay(RoundedRectangle(cornerRadius: 22).stroke(Color.red.opacity(0.7), lineWidth: 1))
+                          .padding(.trailing, 14).padding(.bottom, 22)
+                      }
+
+                      if showSplash {
+                          ZStack {
+                              LinearGradient(colors: [Color(red: 0.04, green: 0.04, blue: 0.09), Color.black], startPoint: .top, endPoint: .bottom).ignoresSafeArea()
+                              VStack(spacing: 16) {
+                                  Image(systemName: "play.rectangle.fill").font(.system(size: 70)).foregroundColor(Color(red: 1.0, green: 0.0, blue: 0.16)).shadow(color: .red.opacity(0.85), radius: 24)
+                                  Text("YouTube Fast PC Plus v10.3.0").font(.title2.bold()).foregroundColor(.white)
+                                  Text("Bigger PC Mode • Smooth Plus • Ad Bypass ON").font(.caption.bold()).foregroundColor(.white.opacity(0.65))
+                                  Text(quote).font(.subheadline.italic()).foregroundColor(.white.opacity(0.88)).multilineTextAlignment(.center).padding(.horizontal, 36)
+                              }
+                          }.transition(.opacity).zIndex(1)
+                      }
+                  }
+                  .onAppear {
+                      DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
+                          withAnimation(.easeOut(duration: 0.3)) { showSplash = false }
+                      }
+                  }
+              }
+          }
+
+          struct ToggleRow: View {
+              let label: String
+              let isOn: Bool
+              let action: () -> Void
+              var body: some View {
+                  Button(action: action) {
+                      HStack {
+                          Image(systemName: isOn ? "checkmark.square.fill" : "square").foregroundColor(isOn ? .red : .gray)
+                          Text(label).font(.caption.bold()).foregroundColor(.white)
+                          Spacer()
+                      }
+                  }
+              }
+          }
+
+          struct YouTubeWebView: UIViewRepresentable {
+              @ObservedObject var vm: WebViewModel
+              func makeUIView(context: Context) -> WKWebView {
+                  let config = WKWebViewConfiguration()
+                  config.allowsInlineMediaPlayback = true
+                  config.allowsPictureInPictureMediaPlayback = true
+                  config.mediaTypesRequiringUserActionForPlayback = []
+                  config.websiteDataStore = .default()
+                  let blockRules = #"""
+                  [
+                    {"trigger": {"url-filter": ".*doubleclick\\.net.*"}, "action": {"type": "block"}},
+                    {"trigger": {"url-filter": ".*googlesyndication\\.com.*"}, "action": {"type": "block"}},
+                    {"trigger": {"url-filter": ".*googleadservices\\.com.*"}, "action": {"type": "block"}},
+                    {"trigger": {"url-filter": ".*youtube\\.com/api/stats/ads.*"}, "action": {"type": "block"}},
+                    {"trigger": {"url-filter": ".*youtube\\.com/pagead/.*"}, "action": {"type": "block"}},
+                    {"trigger": {"url-filter": ".*youtube\\.com/get_midroll_info.*"}, "action": {"type": "block"}},
+                    {"trigger": {"url-filter": ".*youtube\\.com/ptracking.*"}, "action": {"type": "block"}}
+                  ]
+                  """#
+                  let webView = WKWebView(frame: .zero, configuration: config)
+                  WKContentRuleListStore.default().compileContentRuleList(forIdentifier: "ytpc_adblock_v103", encodedContentRuleList: blockRules) { ruleList, _ in
+                      if let ruleList = ruleList { DispatchQueue.main.async { webView.configuration.userContentController.add(ruleList) } }
+                  }
+                  let js = """
+                  (function() {
+                    window.__ytQualityTarget = 'hd2160';
+                    window.__ytAutoSkip = true;
+                    const setStoredQuality = (q) => {
+                      const now = Date.now();
+                      const val = JSON.stringify({ data: JSON.stringify({ quality: q, previousQuality: q }), expiration: now + 2592000000, creation: now });
+                      try { localStorage.setItem('yt-player-quality', val); sessionStorage.setItem('yt-player-quality', val); } catch (e) {}
+                    };
+                    window.__applyYTQuality = (target) => {
+                      const p = document.getElementById('movie_player');
+                      if (!p || typeof p.getAvailableQualityLevels !== 'function') return;
+                      try {
+                        const levels = p.getAvailableQualityLevels() || [];
+                        if (levels.length === 0) return;
+                        let pick = target || window.__ytQualityTarget || 'hd2160';
+                        if (!levels.includes(pick)) {
+                          pick = levels.includes('hd2160') ? 'hd2160' : (levels.includes('hd1440') ? 'hd1440' : (levels.includes('hd1080') ? 'hd1080' : (levels.includes('hd720') ? 'hd720' : levels[0])));
+                        }
+                        setStoredQuality(pick);
+                        if (typeof p.setPlaybackQualityRange === 'function') p.setPlaybackQualityRange(pick, pick);
+                        if (typeof p.setPlaybackQuality === 'function') p.setPlaybackQuality(pick);
+                      } catch (e) {}
+                    };
+                    setStoredQuality('hd2160');
+                    const style = document.createElement('style');
+                    style.id = 'yt-clean-video-css';
+                    style.innerHTML = 'html,body,ytd-app,#content,#page-manager{background-color:#000!important;} ytd-banner-promo-renderer,.ytp-ad-module,#masthead-ad,ytd-ad-slot-renderer,.iv-branding,.annotation,.ytp-paid-content-overlay,.ytp-ce-element,.ytp-cards-teaser{display:none!important;} video{filter:contrast(1.03) saturate(1.04)!important;will-change:transform;transform:translateZ(0);}';
+                    document.head.appendChild(style);
+                    if (location.hostname.includes('youtube.com') && !location.hostname.startsWith('m.')) {
+                      let meta = document.querySelector('meta[name="viewport"]');
+                      if (!meta) { meta = document.createElement('meta'); meta.name = 'viewport'; document.head.appendChild(meta); }
+                      meta.content = 'width=880, initial-scale=0.75, maximum-scale=3.0, user-scalable=yes';
+                      const scaleStyle = document.createElement('style');
+                      scaleStyle.id = 'yt-big-pc-css';
+                      scaleStyle.innerHTML = 'body { zoom: 1.15; } ytd-masthead { zoom: 1.05; }';
+                      document.head.appendChild(scaleStyle);
+                    }
+                    const trigger = () => { setTimeout(() => window.__applyYTQuality(window.__ytQualityTarget), 400); setTimeout(() => window.__applyYTQuality(window.__ytQualityTarget), 1200); };
+                    window.addEventListener('yt-navigate-finish', trigger);
+                    window.addEventListener('yt-page-data-updated', trigger);
+                    document.addEventListener('canplay', trigger, true);
+                    setInterval(() => {
+                      if (window.__ytAutoSkip) {
+                        const ad = document.querySelector('.ad-showing,.ad-interrupting');
+                        const v = document.querySelector('video');
+                        if (ad && v) { v.muted = true; if (isFinite(v.duration) && v.duration > 0) v.currentTime = v.duration; }
+                        const s = document.querySelector('.ytp-ad-skip-button,.ytp-skip-ad-button,.ytp-ad-skip-button-modern');
+                        if (s) s.click();
+                      }
+                      window.__applyYTQuality(window.__ytQualityTarget);
+                    }, 900);
+                  })();
+                  """
+                  config.userContentController.addUserScript(WKUserScript(source: js, injectionTime: .atDocumentEnd, forMainFrameOnly: false))
+                  webView.customUserAgent = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.6 Safari/605.1.15"
+                  webView.allowsBackForwardNavigationGestures = true
+                  webView.backgroundColor = .black
+                  webView.isOpaque = false
+                  let refresh = UIRefreshControl()
+                  refresh.tintColor = .red
+                  refresh.addTarget(context.coordinator, action: #selector(Coordinator.handleRefresh(_:)), for: .valueChanged)
+                  webView.scrollView.refreshControl = refresh
+                  vm.webView = webView
+                  if let url = URL(string: "https://www.youtube.com/?persist_app=1&app=desktop") {
+                      webView.load(URLRequest(url: url, cachePolicy: .returnCacheDataElseLoad, timeoutInterval: 45))
+                  }
+                  return webView
+              }
+              func updateUIView(_ uiView: WKWebView, context: Context) {}
+              func makeCoordinator() -> Coordinator { Coordinator() }
+              class Coordinator: NSObject {
+                  @objc func handleRefresh(_ sender: UIRefreshControl) {
+                      if let wv = sender.superview?.superview as? WKWebView { wv.reload() }
+                      DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { sender.endRefreshing() }
+                  }
+              }
+          }
+          EOF
+
+      - name: Compile Unsigned iOS Binary & Build Real IPA
+        run: |
+          SDK_PATH=$(xcrun --sdk iphoneos --show-sdk-path)
+          mkdir -p build/Payload/YouTubeFastPC.app
+          xcrun swiftc -parse-as-library -target arm64-apple-ios15.0 -sdk "$SDK_PATH" -O -o build/Payload/YouTubeFastPC.app/YouTubeFastPC AppProject/Sources/App.swift
+          cp AppProject/Info.plist build/Payload/YouTubeFastPC.app/Info.plist
+          cp AppProject/Icons/*.png build/Payload/YouTubeFastPC.app/
+          codesign --force --deep --sign - build/Payload/YouTubeFastPC.app
+          cd build && zip -r9 ../YouTubeFastPC.ipa Payload && cd ..
+          ls -lh YouTubeFastPC.ipa
+
+      - name: Upload iOS IPA Artifact
+        uses: actions/upload-artifact@v4
         with:
-          name: YouTubeFastPC-Plus-ipa
-          path: dist/YouTubeFastPC-Plus-v10.3.0.ipa
+          name: YouTubeFastPC-IPA
+          path: YouTubeFastPC.ipa
 
-  release:
-    needs: build
+  # ============================================================
+  # JOB 2: Generate Wide README Banner PNG (1200x400)
+  # ============================================================
+  generate-banner:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
-        with:
-          name: YouTubeFastPC-Plus-ipa
-          path: out
-      - name: Publish IPA Release
-        env:
-          GH_TOKEN: ${{ github.token }}
-          TAG: ${{ inputs.tag }}
+      - name: Generate New YouTube Fast PC Plus README Banner PNG
         run: |
-          set -euo pipefail
-          IPA=$(find out -type f -name "*.ipa" | head -n 1)
-          test -s "$IPA"
-          if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release upload "$TAG" "$IPA" --clobber
-          else
-            gh release create "$TAG" "$IPA" --title "YouTube Fast PC Plus $TAG" --latest
-          fi
+          python3 -c '
+          import struct, zlib, math
+          def make_banner(filename, w=1200, h=400):
+              def chunk(t, d): return struct.pack(">I", len(d)) + t + d + struct.pack(">I", zlib.crc32(t + d) & 0xffffffff)
+              raw = bytearray()
+              cx, cy = w // 2, h // 2
+              for y in range(h):
+                  raw.append(0)
+                  for x in range(w):
+                      dx, dy = abs(x - cx), abs(y - cy)
+                      dist = math.sqrt(((x - cx) * 0.7)**2 + (y - cy)**2)
+                      if y < 4 or y > h - 5:
+                          raw.extend([255, 16, 52])
+                      elif dx < 140 and dy < 95 and (dx < 105 or dy < 60 or (dx - 105)**2 + (dy - 60)**2 < 35**2):
+                          if x > cx - 32 and x < cx + 52 and abs(y - cy) < (cx + 52 - x) * 0.62:
+                              raw.extend([255, 255, 255])
+                          else:
+                              raw.extend([min(255, int(255 - (y / h) * 35)), 10, 42])
+                      else:
+                          glow = max(0.0, 1.0 - (dist / 420.0))
+                          grid = 8 if (x % 40 == 0 or y % 40 == 0) else 0
+                          raw.extend([
+                              min(255, int(8 + glow * 95 + grid)),
+                              min(255, int(5 + glow * 10 + grid)),
+                              min(255, int(16 + glow * 45 + grid))
+                          ])
+              png = b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", w, h, 8, 2, 0, 0, 0)) + chunk(b"IDAT", zlib.compress(raw)) + chunk(b"IEND", b"")
+              with open(filename, "wb") as f: f.write(png)
+          make_banner("banner.png")
+          '
+      - name: Upload Banner Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: YouTubeFastPC-Banner
+          path: banner.png
+
+  # ============================================================
+  # JOB 3: Publish whatever succeeded to GitHub Release
+  # ============================================================
+  release:
+    if: always() && (needs.build-ios-ipa.result == 'success' || needs.generate-banner.result == 'success')
+    needs: [build-ios-ipa, generate-banner]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download iOS IPA (only if iOS build succeeded)
+        if: needs.build-ios-ipa.result == 'success'
+        uses: actions/download-artifact@v4
+        with:
+          name: YouTubeFastPC-IPA
+          path: dist
+      - name: Download Banner (only if Banner build succeeded)
+        if: needs.generate-banner.result == 'success'
+        uses: actions/download-artifact@v4
+        with:
+          name: YouTubeFastPC-Banner
+          path: dist
+      - name: Verify Files
+        run: ls -lh dist/
+      - name: Create GitHub Release (v10.3.0)
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v10.3.0.${{ github.run_number }}
+          name: YouTube Fast PC Plus v10.3.0.${{ github.run_number }} (iOS)
+          body: |
+            > “Speed, clarity, and focus win.”
+
+            ### ✨ What's New in v10.3.0 Plus
+            - **Ad Bypass ON by Default:** Content rules + fast-skip active on launch.
+            - **Plus Smooth Engine:** GPU layer hints (`translateZ(0)`) and reduced thumbnail churn.
+            - **Old Logo Support:** Automatically uses `icon.png` or `ios/icon.png` if present, with the v10 neon-red badge fallback.
+            - **Bigger PC Mode (iOS):** Desktop viewport (`880px`) + `1.15x` zoom, Auto-4K/1080p/360p lock, and floating controls.
+          files: dist/*
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
