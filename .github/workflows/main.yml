@@ -1,4 +1,4 @@
-name: Build YouTube Fast PC Plus v10.3.0 (iOS + Banner)
+name: Build YouTube Fast PC Plus v10.3.0 (iOS)
 
 on:
   push:
@@ -195,11 +195,13 @@ jobs:
 
               func toggleSmoothPlus() {
                   smoothPlusMode.toggle()
+                  webView?.scrollView.decelerationRate = smoothPlusMode ? .fast : .normal
                   let css = smoothPlusMode
-                      ? "video { will-change: transform; transform: translateZ(0); } ytd-moving-thumbnail-renderer { display: none !important; }"
+                      ? "video { will-change: transform; transform: translateZ(0); } ytd-moving-thumbnail-renderer, #hover-overlays { display: none !important; } ytd-app { contain: layout style; }"
                       : ""
                   injectToggleCSS(id: "yt-smooth-plus-css", css: css)
-                  statusLog = smoothPlusMode ? "Plus Smooth ON" : "Plus Smooth OFF"
+                  webView?.evaluateJavaScript("window.__ytSmoothPlus = \(smoothPlusMode ? "true" : "false");", completionHandler: nil)
+                  statusLog = smoothPlusMode ? "Smooth Plus ON" : "Smooth Plus OFF"
               }
 
               func toggleSlowDevice() {
@@ -340,7 +342,7 @@ jobs:
 
                                   Divider().background(Color.white.opacity(0.15))
 
-                                  ToggleRow(label: "Plus Smooth Engine (Default ON)", isOn: vm.smoothPlusMode) { vm.toggleSmoothPlus() }
+                                  ToggleRow(label: "Smooth Plus Engine (Default ON)", isOn: vm.smoothPlusMode) { vm.toggleSmoothPlus() }
                                   ToggleRow(label: "Slow Device / Potato Mode", isOn: vm.slowDeviceMode) { vm.toggleSlowDevice() }
                                   ToggleRow(label: "Clean Video (No Watermark/Pixel)", isOn: vm.cleanVideoMode) { vm.toggleCleanVideo() }
                                   ToggleRow(label: "Ad Bypass + Fast-Skip (Default ON)", isOn: vm.autoSkipAds) { vm.toggleAutoSkip() }
@@ -450,6 +452,7 @@ jobs:
                   (function() {
                     window.__ytQualityTarget = 'hd2160';
                     window.__ytAutoSkip = true;
+                    window.__ytSmoothPlus = true;
                     const setStoredQuality = (q) => {
                       const now = Date.now();
                       const val = JSON.stringify({ data: JSON.stringify({ quality: q, previousQuality: q }), expiration: now + 2592000000, creation: now });
@@ -473,7 +476,7 @@ jobs:
                     setStoredQuality('hd2160');
                     const style = document.createElement('style');
                     style.id = 'yt-clean-video-css';
-                    style.innerHTML = 'html,body,ytd-app,#content,#page-manager{background-color:#000!important;} ytd-banner-promo-renderer,.ytp-ad-module,#masthead-ad,ytd-ad-slot-renderer,.iv-branding,.annotation,.ytp-paid-content-overlay,.ytp-ce-element,.ytp-cards-teaser{display:none!important;} video{filter:contrast(1.03) saturate(1.04)!important;will-change:transform;transform:translateZ(0);}';
+                    style.innerHTML = 'html,body,ytd-app,#content,#page-manager{background-color:#000!important;} ytd-banner-promo-renderer,.ytp-ad-module,#masthead-ad,ytd-ad-slot-renderer,.iv-branding,.annotation,.ytp-paid-content-overlay,.ytp-ce-element,.ytp-cards-teaser{display:none!important;} video{filter:contrast(1.03) saturate(1.04)!important;will-change:transform;transform:translateZ(0);} ytd-app{contain:layout style;}';
                     document.head.appendChild(style);
                     if (location.hostname.includes('youtube.com') && !location.hostname.startsWith('m.')) {
                       let meta = document.querySelector('meta[name="viewport"]');
@@ -484,6 +487,16 @@ jobs:
                       scaleStyle.innerHTML = 'body { zoom: 1.15; } ytd-masthead { zoom: 1.05; }';
                       document.head.appendChild(scaleStyle);
                     }
+                    let scrollTimer = null;
+                    window.addEventListener('scroll', () => {
+                      if (!window.__ytSmoothPlus) return;
+                      document.documentElement.classList.add('ytfpc-scrolling');
+                      clearTimeout(scrollTimer);
+                      scrollTimer = setTimeout(() => document.documentElement.classList.remove('ytfpc-scrolling'), 140);
+                    }, { passive: true });
+                    const smoothCss = document.createElement('style');
+                    smoothCss.textContent = '.ytfpc-scrolling ytd-moving-thumbnail-renderer, .ytfpc-scrolling #hover-overlays { display: none !important; }';
+                    document.head.appendChild(smoothCss);
                     const trigger = () => { setTimeout(() => window.__applyYTQuality(window.__ytQualityTarget), 400); setTimeout(() => window.__applyYTQuality(window.__ytQualityTarget), 1200); };
                     window.addEventListener('yt-navigate-finish', trigger);
                     window.addEventListener('yt-page-data-updated', trigger);
@@ -505,6 +518,7 @@ jobs:
                   webView.allowsBackForwardNavigationGestures = true
                   webView.backgroundColor = .black
                   webView.isOpaque = false
+                  webView.scrollView.decelerationRate = .fast
                   let refresh = UIRefreshControl()
                   refresh.tintColor = .red
                   refresh.addTarget(context.coordinator, action: #selector(Coordinator.handleRefresh(_:)), for: .valueChanged)
@@ -544,70 +558,19 @@ jobs:
           path: YouTubeFastPC.ipa
 
   # ============================================================
-  # JOB 2: Generate Wide README Banner PNG (1200x400)
-  # ============================================================
-  generate-banner:
-    runs-on: ubuntu-latest
-    steps:
-      - name: Generate New YouTube Fast PC Plus README Banner PNG
-        run: |
-          python3 -c '
-          import struct, zlib, math
-          def make_banner(filename, w=1200, h=400):
-              def chunk(t, d): return struct.pack(">I", len(d)) + t + d + struct.pack(">I", zlib.crc32(t + d) & 0xffffffff)
-              raw = bytearray()
-              cx, cy = w // 2, h // 2
-              for y in range(h):
-                  raw.append(0)
-                  for x in range(w):
-                      dx, dy = abs(x - cx), abs(y - cy)
-                      dist = math.sqrt(((x - cx) * 0.7)**2 + (y - cy)**2)
-                      if y < 4 or y > h - 5:
-                          raw.extend([255, 16, 52])
-                      elif dx < 140 and dy < 95 and (dx < 105 or dy < 60 or (dx - 105)**2 + (dy - 60)**2 < 35**2):
-                          if x > cx - 32 and x < cx + 52 and abs(y - cy) < (cx + 52 - x) * 0.62:
-                              raw.extend([255, 255, 255])
-                          else:
-                              raw.extend([min(255, int(255 - (y / h) * 35)), 10, 42])
-                      else:
-                          glow = max(0.0, 1.0 - (dist / 420.0))
-                          grid = 8 if (x % 40 == 0 or y % 40 == 0) else 0
-                          raw.extend([
-                              min(255, int(8 + glow * 95 + grid)),
-                              min(255, int(5 + glow * 10 + grid)),
-                              min(255, int(16 + glow * 45 + grid))
-                          ])
-              png = b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", w, h, 8, 2, 0, 0, 0)) + chunk(b"IDAT", zlib.compress(raw)) + chunk(b"IEND", b"")
-              with open(filename, "wb") as f: f.write(png)
-          make_banner("banner.png")
-          '
-      - name: Upload Banner Artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: YouTubeFastPC-Banner
-          path: banner.png
-
-  # ============================================================
-  # JOB 3: Publish whatever succeeded to GitHub Release
+  # JOB 2: Publish iOS IPA to GitHub Release
   # ============================================================
   release:
-    if: always() && (needs.build-ios-ipa.result == 'success' || needs.generate-banner.result == 'success')
-    needs: [build-ios-ipa, generate-banner]
+    if: always() && needs.build-ios-ipa.result == 'success'
+    needs: [build-ios-ipa]
     runs-on: ubuntu-latest
     steps:
-      - name: Download iOS IPA (only if iOS build succeeded)
-        if: needs.build-ios-ipa.result == 'success'
+      - name: Download iOS IPA
         uses: actions/download-artifact@v4
         with:
           name: YouTubeFastPC-IPA
           path: dist
-      - name: Download Banner (only if Banner build succeeded)
-        if: needs.generate-banner.result == 'success'
-        uses: actions/download-artifact@v4
-        with:
-          name: YouTubeFastPC-Banner
-          path: dist
-      - name: Verify Files
+      - name: Verify IPA
         run: ls -lh dist/
       - name: Create GitHub Release (v10.3.0)
         uses: softprops/action-gh-release@v2
@@ -618,10 +581,10 @@ jobs:
             > “Speed, clarity, and focus win.”
 
             ### ✨ What's New in v10.3.0 Plus
+            - **iOS IPA Only:** Banner job removed; releases `YouTubeFastPC.ipa` directly.
+            - **Smooth Plus Engine:** Passive scroll-pause for hover thumbnails, faster `decelerationRate`, and GPU layer hints.
             - **Ad Bypass ON by Default:** Content rules + fast-skip active on launch.
-            - **Plus Smooth Engine:** GPU layer hints (`translateZ(0)`) and reduced thumbnail churn.
-            - **Old Logo Support:** Automatically uses `icon.png` or `ios/icon.png` if present, with the v10 neon-red badge fallback.
-            - **Bigger PC Mode (iOS):** Desktop viewport (`880px`) + `1.15x` zoom, Auto-4K/1080p/360p lock, and floating controls.
-          files: dist/*
+            - **Old Logo Support:** Uses `icon.png` or `ios/icon.png` if present, with the v10 neon-red badge fallback.
+          files: dist/YouTubeFastPC.ipa
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
