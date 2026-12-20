@@ -15,10 +15,10 @@ concurrency:
 
 jobs:
   # ============================================================
-  # JOB 1: iOS IPA (v10.3.0 Plus Bigger PC Mode - Intel Runner macos-13)
+  # JOB 1: iOS IPA (v10.3.0 Plus Bigger PC Mode - macos-latest)
   # ============================================================
   build-ios-ipa:
-    runs-on: macos-13
+    runs-on: macos-latest
 
     steps:
       - name: Checkout repository
