@@ -380,7 +380,7 @@ jobs:
                                   Button(action: { withAnimation { vm.showSettings.toggle() } }) { Image(systemName: "gearshape.fill").foregroundColor(vm.showSettings ? .red : .white) }
                               }
                               Button(action: { withAnimation { vm.showBar.toggle(); if !vm.showBar { vm.showSettings = false } } }) {
-                                  Image(systemName: "xmark.circle.fill" : "slider.horizontal.3")
+                                  Image(systemName: vm.showBar ? "xmark.circle.fill" : "slider.horizontal.3")
                               }
                           }
                           .font(.system(size: 18, weight: .semibold)).foregroundColor(.white)
