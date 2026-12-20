@@ -66,8 +66,8 @@ jobs:
           PY
           fi
 
-          cp ios/index.html "$APP/Resources/index.html"
-          [ -f ios/plus_theme_pack.bin ] && cp ios/plus_theme_pack.bin "$APP/Assets/plus_theme_pack.bin"
+          [ -f ios/index.html ] && cp ios/index.html "$APP/Resources/index.html" || true
+          [ -f ios/plus_theme_pack.bin ] && cp ios/plus_theme_pack.bin "$APP/Assets/plus_theme_pack.bin" || true
 
           (cd Payload && zip -q -0 -r "../dist/YouTubeFastPC-Plus-v10.3.0.ipa" .)
           ls -lh dist/YouTubeFastPC-Plus-v10.3.0.ipa
