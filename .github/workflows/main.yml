@@ -40,7 +40,32 @@ jobs:
             -framework UIKit -framework WebKit ios/main.m -o "$APP/YouTubeFastPC"
           chmod +x "$APP/YouTubeFastPC"
 
-          cp ios/Info.plist "$APP/Info.plist"
+          if [ -f ios/Info.plist ]; then
+            cp ios/Info.plist "$APP/Info.plist"
+          else
+            python3 - <<'PY'
+          import plistlib
+          plist = {
+              "CFBundleIdentifier": "com.amrbarzani.youtubefastpc.plus",
+              "CFBundleExecutable": "YouTubeFastPC",
+              "CFBundleName": "YouTube Fast PC Plus",
+              "CFBundleDisplayName": "YouTube Fast PC Plus",
+              "CFBundleShortVersionString": "10.3.0",
+              "CFBundleVersion": "1030",
+              "MinimumOSVersion": "13.0",
+              "UIDeviceFamily": [1, 2],
+              "UIRequiredDeviceCapabilities": ["arm64"],
+              "UIBackgroundModes": ["audio"],
+              "UIFileSharingEnabled": True,
+              "LSSupportsOpeningDocumentsInPlace": True,
+              "NSAppTransportSecurity": {"NSAllowsArbitraryLoads": True},
+              "CFBundleIcons": {"CFBundlePrimaryIcon": {"CFBundleIconFiles": ["AppIcon120", "AppIcon152", "AppIcon167", "AppIcon180"]}},
+          }
+          with open("Payload/YouTubeFastPC.app/Info.plist", "wb") as f:
+              plistlib.dump(plist, f)
+          PY
+          fi
+
           cp ios/index.html "$APP/Resources/index.html"
           [ -f ios/plus_theme_pack.bin ] && cp ios/plus_theme_pack.bin "$APP/Assets/plus_theme_pack.bin"
 
