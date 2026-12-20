@@ -10,8 +10,8 @@ permissions:
   contents: write
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  group: ytfpc-ios-${{ github.run_id }}
+  cancel-in-progress: false
 
 jobs:
   # ============================================================
@@ -581,7 +581,7 @@ jobs:
             > “Speed, clarity, and focus win.”
 
             ### ✨ What's New in v10.3.0 Plus
-            - **iOS IPA Only:** Banner job removed; releases `YouTubeFastPC.ipa` directly.
+            - **iOS IPA Only:** Android and banner jobs removed; publishes `YouTubeFastPC.ipa` directly.
             - **Smooth Plus Engine:** Passive scroll-pause for hover thumbnails, faster `decelerationRate`, and GPU layer hints.
             - **Ad Bypass ON by Default:** Content rules + fast-skip active on launch.
             - **Old Logo Support:** Uses `icon.png` or `ios/icon.png` if present, with the v10 neon-red badge fallback.
